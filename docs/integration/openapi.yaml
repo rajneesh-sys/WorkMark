@@ -1,0 +1,589 @@
+openapi: 3.0.3
+info:
+  title: WorkMark Auth and Company API
+  version: "1.0"
+  description: >-
+    Static contract for implemented authentication/account activation and company
+    operations verified against backend source at commit
+    37b87392f5fe86deeebe195491aed9f1f29fec27. This document intentionally omits
+    unsupported operations. Authorization is role-based; no OAuth scopes are
+    implemented. Public API documentation need not be enabled to use this file.
+servers:
+  - url: /api/v1
+    description: API base path
+tags:
+  - name: Authentication
+  - name: Companies
+paths:
+  /auth/activate:
+    post:
+      tags: [Authentication]
+      operationId: activateAccount
+      summary: Activate an account using its one-time setup token
+      description: >-
+        Public operation. Consumes an unexpired one-time token. Passwords must
+        also satisfy server-side checks for UTF-8 byte length and predictability.
+      security: []
+      x-required-roles: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ActivateAccountRequest"
+            example:
+              token: "<one-time setup token; placeholder only>"
+              password: "<new password; placeholder only>"
+      responses:
+        "200":
+          description: Account activated; data is null.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponseBase"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        nullable: true
+                        example: null
+              example:
+                success: true
+                message: Account activated; sign in to continue
+                data: null
+                timestamp: "2026-12-06T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/ServerError"
+  /auth/password-reset/request:
+    post:
+      tags: [Authentication]
+      operationId: requestPasswordReset
+      summary: Request password reset instructions
+      description: >-
+        Public operation. Returns 202 with a generic message whether or not an
+        account is eligible. Throttled and cooldown requests also remain 202.
+        Production/staging omit developmentToken and deliver through SMTP.
+      security: []
+      x-required-roles: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordResetRequest"
+            example:
+              email: admin@example.invalid
+      responses:
+        "202":
+          description: Generic response; does not disclose account existence.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponseBase"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/PasswordResetRequestResponse"
+              example:
+                success: true
+                message: If the account is eligible, password-reset instructions will be sent
+                data: {}
+                timestamp: "2026-12-06T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/ServerError"
+  /auth/password-reset/confirm:
+    post:
+      tags: [Authentication]
+      operationId: confirmPasswordReset
+      summary: Set a new password with a one-time reset token
+      description: Public operation. Consumes the token and invalidates prior access tokens.
+      security: []
+      x-required-roles: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordResetConfirmation"
+            example:
+              token: "<one-time reset token; placeholder only>"
+              newPassword: "<new password; placeholder only>"
+      responses:
+        "200":
+          description: Password reset; data is null.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponseBase"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        nullable: true
+                        example: null
+              example:
+                success: true
+                message: Password reset; sign in again
+                data: null
+                timestamp: "2026-12-06T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/ServerError"
+  /companies:
+    post:
+      tags: [Companies]
+      operationId: registerCompany
+      summary: Register a company and its first administrator
+      description: >-
+        Creates an ACTIVE company and inactive COMPANY_ADMIN in one transaction.
+        Development/test may include a setup token; production/staging omit it
+        and use the encrypted mail outbox.
+      security:
+        - BearerAuth: []
+      x-required-roles: [SUPER_ADMIN]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompanyRegistrationRequest"
+            example:
+              companyName: Example Company
+              companyEmail: office@example.invalid
+              phone: null
+              address: null
+              adminName: First Admin
+              adminEmail: admin@example.invalid
+      responses:
+        "201":
+          description: Company and initial administrator created.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponseBase"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/CompanyOnboardingResponse"
+              example:
+                success: true
+                message: Company registered; securely deliver the setup token to its administrator
+                data:
+                  companyId: "00000000-0000-0000-0000-000000000001"
+                  companyName: Example Company
+                  companyAdminId: "00000000-0000-0000-0000-000000000002"
+                  companyAdminEmail: admin@example.invalid
+                timestamp: "2026-12-06T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/ServerError"
+  /companies/me:
+    get:
+      tags: [Companies]
+      operationId: getCurrentCompany
+      summary: Get the authenticated user's tenant company
+      description: No company ID selector, query parameters, pagination, or sorting.
+      security:
+        - BearerAuth: []
+      x-required-roles: [COMPANY_ADMIN, HR, MANAGER, EMPLOYEE]
+      responses:
+        "200":
+          description: Current tenant company profile.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponseBase"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/CompanyView"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+    put:
+      tags: [Companies]
+      operationId: updateCurrentCompany
+      summary: Update the authenticated user's tenant company profile
+      description: >-
+        Company admin only. Null timeZoneId preserves the current timezone;
+        nullable phone/address are applied and can clear those values.
+      security:
+        - BearerAuth: []
+      x-required-roles: [COMPANY_ADMIN]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompanyRequest"
+            example:
+              companyName: Example Company
+              email: office@example.invalid
+              phone: null
+              address: null
+              timeZoneId: UTC
+      responses:
+        "200":
+          description: Updated current tenant company profile.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponseBase"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/CompanyView"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/ServerError"
+  /companies/{id}/status:
+    patch:
+      tags: [Companies]
+      operationId: setCompanyStatus
+      summary: Set company status
+      description: >-
+        Super Admin only. ACTIVE and INACTIVE are the only statuses. Actual
+        changes are recorded in immutable status history; setting the current
+        status again is a no-op. This is not an archive, restore, or delete API.
+      security:
+        - BearerAuth: []
+      x-required-roles: [SUPER_ADMIN]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Company UUID.
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          required: true
+          description: Desired company status.
+          schema:
+            $ref: "#/components/schemas/CompanyStatus"
+      responses:
+        "200":
+          description: Company status set.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponseBase"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/CompanyView"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  responses:
+    BadRequest:
+      description: Request validation failed, body malformed, or token/status/timezone invalid.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+          example:
+            success: false
+            message: Validation failed
+            data:
+              companyName: must not be blank
+            timestamp: "2026-12-06T00:00:00Z"
+    Unauthorized:
+      description: Authentication is required or the supplied bearer token is not accepted.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+          example:
+            success: false
+            message: Authentication is required
+            data: null
+            timestamp: "2026-12-06T00:00:00Z"
+    Forbidden:
+      description: Authenticated caller lacks the required role or tenant access.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+          example:
+            success: false
+            message: Access is forbidden
+            data: null
+            timestamp: "2026-12-06T00:00:00Z"
+    NotFound:
+      description: Requested company does not exist.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+          example:
+            success: false
+            message: Company not found
+            data: null
+            timestamp: "2026-12-06T00:00:00Z"
+    Conflict:
+      description: Request conflicts with current state or existing data.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+          example:
+            success: false
+            message: The request conflicts with existing data
+            data: null
+            timestamp: "2026-12-06T00:00:00Z"
+    ServerError:
+      description: Unexpected server error.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+          example:
+            success: false
+            message: An unexpected error occurred
+            data: null
+            timestamp: "2026-12-06T00:00:00Z"
+  schemas:
+    ApiResponseBase:
+      type: object
+      required: [success, message, data, timestamp]
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+        data:
+          type: object
+          nullable: true
+        timestamp:
+          type: string
+          format: date-time
+    ErrorEnvelope:
+      type: object
+      required: [success, message, data, timestamp]
+      properties:
+        success:
+          type: boolean
+          example: false
+        message:
+          type: string
+        data:
+          type: object
+          nullable: true
+          additionalProperties:
+            type: string
+        timestamp:
+          type: string
+          format: date-time
+    ActivateAccountRequest:
+      type: object
+      required: [token, password]
+      properties:
+        token:
+          type: string
+          minLength: 40
+          maxLength: 64
+          pattern: '\S'
+        password:
+          type: string
+          minLength: 12
+          maxLength: 72
+          pattern: '\S'
+          description: >-
+            Additionally limited to 72 UTF-8 bytes and rejected if common,
+            repetitive, or containing a six-character ascending/descending sequence.
+    PasswordResetRequest:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+          minLength: 1
+          maxLength: 254
+          pattern: '\S'
+    PasswordResetConfirmation:
+      type: object
+      required: [token, newPassword]
+      properties:
+        token:
+          type: string
+          minLength: 40
+          maxLength: 64
+          pattern: '\S'
+        newPassword:
+          type: string
+          minLength: 12
+          maxLength: 72
+          pattern: '\S'
+          description: Same server-side password policy as account activation.
+    PasswordResetRequestResponse:
+      type: object
+      description: >-
+        developmentToken is present only for eligible requests in dev/test.
+        It is omitted in production/staging and for ineligible/throttled requests.
+      properties:
+        developmentToken:
+          type: string
+    CompanyRegistrationRequest:
+      type: object
+      required: [companyName, companyEmail, adminName, adminEmail]
+      properties:
+        companyName:
+          type: string
+          minLength: 1
+          maxLength: 160
+          pattern: '\S'
+        companyEmail:
+          type: string
+          format: email
+          minLength: 1
+          maxLength: 254
+          pattern: '\S'
+        phone:
+          type: string
+          nullable: true
+          maxLength: 40
+        address:
+          type: string
+          nullable: true
+          maxLength: 500
+        adminName:
+          type: string
+          minLength: 1
+          maxLength: 160
+          pattern: '\S'
+        adminEmail:
+          type: string
+          format: email
+          minLength: 1
+          maxLength: 254
+          pattern: '\S'
+    CompanyOnboardingResponse:
+      type: object
+      required: [companyId, companyName, companyAdminId, companyAdminEmail]
+      properties:
+        companyId:
+          type: string
+          format: uuid
+        companyName:
+          type: string
+        companyAdminId:
+          type: string
+          format: uuid
+        companyAdminEmail:
+          type: string
+          format: email
+        passwordSetupToken:
+          type: string
+          description: Present only in dev/test. Sensitive one-time value; omitted from examples.
+        passwordSetupExpiresAt:
+          type: string
+          format: date-time
+          description: Present only when passwordSetupToken is returned.
+    CompanyRequest:
+      type: object
+      required: [companyName, email]
+      properties:
+        companyName:
+          type: string
+          minLength: 1
+          maxLength: 160
+          pattern: '\S'
+        email:
+          type: string
+          format: email
+          minLength: 1
+          maxLength: 254
+          pattern: '\S'
+        phone:
+          type: string
+          nullable: true
+          maxLength: 40
+        address:
+          type: string
+          nullable: true
+          maxLength: 500
+        timeZoneId:
+          type: string
+          nullable: true
+          maxLength: 100
+          description: If non-null, must be a valid IANA timezone; null preserves current value.
+    CompanyStatus:
+      type: string
+      enum: [ACTIVE, INACTIVE]
+    CompanyView:
+      type: object
+      required: [id, companyName, email, timeZoneId, status, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        companyName:
+          type: string
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+          nullable: true
+        address:
+          type: string
+          nullable: true
+        timeZoneId:
+          type: string
+        status:
+          $ref: "#/components/schemas/CompanyStatus"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
