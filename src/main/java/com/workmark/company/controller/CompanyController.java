@@ -68,8 +68,9 @@ public class CompanyController {
     @PatchMapping("/{id}/status")
     @Operation(summary = "Activate or deactivate a company")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
-    public ApiResponse<CompanyView> setStatus(@PathVariable UUID id, @RequestParam CompanyStatus status) {
+    public ApiResponse<CompanyView> setStatus(@PathVariable UUID id, @RequestParam CompanyStatus status,
+                                              @RequestParam String reason) {
         return ApiResponse.ok("Company status updated",
-                companyService.setStatus(id, status, currentTenant.user()));
+                companyService.setStatus(id, status, reason, currentTenant.user()));
     }
 }

@@ -49,6 +49,13 @@ public class GlobalExceptionHandler {
                 java.time.Instant.now()));
     }
 
+    @ExceptionHandler({org.springframework.web.bind.MissingServletRequestParameterException.class,
+            org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class})
+    public ResponseEntity<ApiResponse<Void>> handleInvalidParameter(Exception exception) {
+        return ResponseEntity.badRequest().body(new ApiResponse<>(false, "Invalid request parameter", null,
+                java.time.Instant.now()));
+    }
+
     @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
     public ResponseEntity<ApiResponse<Void>> handleConstraintViolation(
             org.springframework.dao.DataIntegrityViolationException exception) {

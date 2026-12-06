@@ -219,6 +219,7 @@ class AuthServiceTest {
                 "old-hash", UserRole.COMPANY_ADMIN);
         Instant now = Instant.parse("2026-11-22T12:00:00Z");
         when(passwordResetRateLimiter.isAllowed("192.0.2.10", "admin@example.com")).thenReturn(true);
+        allowResetFor(account);
         when(users.findForUpdateByEmailIgnoreCase("admin@example.com")).thenReturn(java.util.Optional.of(account));
         when(activationTokens.issue()).thenReturn(
                 new ActivationTokenService.IssuedToken("one-time-reset-token", "reset-token-hash",
@@ -282,6 +283,7 @@ class AuthServiceTest {
         UserAccount account = new UserAccount(companyId, "Admin", "admin@example.com",
                 "old-hash", UserRole.COMPANY_ADMIN);
         when(passwordResetRateLimiter.isAllowed("192.0.2.10", "admin@example.com")).thenReturn(true);
+        allowResetFor(account);
         when(users.findForUpdateByEmailIgnoreCase("admin@example.com"))
                 .thenReturn(java.util.Optional.of(account));
         when(activationTokens.issue()).thenReturn(
@@ -305,6 +307,7 @@ class AuthServiceTest {
                 "password-hash", UserRole.COMPANY_ADMIN);
         Instant expiry = Instant.parse("2026-11-22T12:30:00Z");
         when(passwordResetRateLimiter.isAllowed("192.0.2.20", "admin@example.com")).thenReturn(true);
+        allowResetFor(account);
         when(users.findForUpdateByEmailIgnoreCase("admin@example.com"))
                 .thenReturn(java.util.Optional.of(account));
         when(activationTokens.issue()).thenReturn(
@@ -317,6 +320,13 @@ class AuthServiceTest {
                 AccountTokenDelivery.Purpose.PASSWORD_RESET);
         verify(tokenDelivery, never()).deliver(anyString(), anyString(), anyString(), any(),
                 any(AccountTokenDelivery.Purpose.class));
+    }
+
+    private void allowResetFor(UserAccount account) {
+        when(users.findByEmailIgnoreCase(account.getEmail())).thenReturn(java.util.Optional.of(account));
+        Company company = mock(Company.class);
+        when(company.getStatus()).thenReturn(com.workmark.company.entity.CompanyStatus.ACTIVE);
+        when(companies.findForUpdateById(account.getCompanyId())).thenReturn(java.util.Optional.of(company));
     }
 
     private CurrentUser superAdmin() {

@@ -72,6 +72,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 @AutoConfigureMockMvc
 @Testcontainers
+@org.junit.jupiter.api.TestMethodOrder(org.junit.jupiter.api.MethodOrderer.OrderAnnotation.class)
 class CompanyOnboardingIntegrationTest {
     @Container
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine")
@@ -94,6 +95,12 @@ class CompanyOnboardingIntegrationTest {
     @Autowired PasswordEncoder passwordEncoder;
     @Autowired SuperAdminBootstrapService bootstrapService;
     @Autowired JdbcTemplate jdbc;
+    @Autowired com.workmark.company.service.CompanyService companyService;
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    com.workmark.auth.service.DevelopmentAccountTokenDelivery developmentDelivery;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    com.workmark.auth.service.CustomUserDetailsService userDetailsService;
 
     @BeforeEach
     void ensureSuperAdminExists() {
@@ -112,6 +119,7 @@ class CompanyOnboardingIntegrationTest {
     }
 
     @Test
+    @org.junit.jupiter.api.Order(1)
     void concurrentBootstrapCallsRemainIdempotent() throws Exception {
         users.findByEmailIgnoreCase("integration-super@example.com").ifPresent(admin -> {
             users.delete(admin);
@@ -421,11 +429,13 @@ class CompanyOnboardingIntegrationTest {
                         employee(company.getId(), role.name() + "-" + suffix, null));
                 employeeId = linkedEmployee.getId();
             }
+
             UserAccount account = account(company.getId(), employeeId, role,
                     role.name().toLowerCase() + "-" + suffix + "@example.com", "RolePassword123");
             String token = login(account.getEmail(), "RolePassword123", "192.0.2.90");
             mockMvc.perform(patch("/api/v1/companies/{id}/status", company.getId())
                             .param("status", CompanyStatus.INACTIVE.name())
+                            .param("reason", "Policy review")
                             .header("Authorization", bearer(token)))
                     .andExpect(status().isForbidden());
         }
@@ -434,6 +444,7 @@ class CompanyOnboardingIntegrationTest {
                 "IntegrationSuperPassword123", "192.0.2.91");
         mockMvc.perform(patch("/api/v1/companies/{id}/status", company.getId())
                         .param("status", CompanyStatus.INACTIVE.name())
+                        .param("reason", "Policy review")
                         .header("Authorization", bearer(superAdminToken)))
                 .andExpect(status().isOk());
         assertEquals(1, jdbc.queryForObject(
@@ -441,6 +452,7 @@ class CompanyOnboardingIntegrationTest {
 
         mockMvc.perform(patch("/api/v1/companies/{id}/status", company.getId())
                         .param("status", CompanyStatus.ACTIVE.name())
+                        .param("reason", "Policy resolved")
                         .header("Authorization", bearer(superAdminToken)))
                 .andExpect(status().isOk());
         assertEquals(2, jdbc.queryForObject(
@@ -452,6 +464,325 @@ class CompanyOnboardingIntegrationTest {
                         SET new_status = 'INACTIVE'
                         WHERE company_id = ?
                         """, company.getId()));
+    }
+
+    @Test
+    void directoryPagingEmailSearchAndStatusFiltering() throws Exception {
+        String suffix = UUID.randomUUID().toString();
+        Company first = company("page-" + suffix + "-a");
+        company("page-" + suffix + "-b");
+        company("page-" + suffix + "-c");
+        UserAccount admin = account(first.getId(), null, UserRole.COMPANY_ADMIN,
+                "find-" + suffix + "@example.com", "CompanyAdminPassword123");
+        String superToken = login("integration-super@example.com", "IntegrationSuperPassword123", "192.0.2.131");
+        JsonNode[] pages = new JsonNode[2];
+        for (int page = 0; page < 2; page++) {
+            String result = mockMvc.perform(get("/api/v1/companies").param("search", "page-" + suffix)
+                            .param("page", Integer.toString(page)).param("size", "1")
+                            .param("sort", "companyName,asc").header("Authorization", bearer(superToken)))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            pages[page] = objectMapper.readTree(result).get("data");
+            assertEquals(3, pages[page].get("totalElements").asInt());
+        }
+        assertNotEquals(pages[0].get("content").get(0).get("id").asText(),
+                pages[1].get("content").get(0).get("id").asText());
+        mockMvc.perform(get("/api/v1/companies").param("search", admin.getEmail())
+                        .param("size", "500").header("Authorization", bearer(superToken)))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .jsonPath("$.data.pageSize").value(100))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .jsonPath("$.data.totalElements").value(1));
+        mockMvc.perform(post("/api/v1/companies/{id}/suspend", first.getId())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"test\"}")
+                        .header("Authorization", bearer(superToken))).andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/companies").param("search", "page-" + suffix)
+                        .param("status", "SUSPENDED").header("Authorization", bearer(superToken)))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .jsonPath("$.data.totalElements").value(1));
+    }
+
+    @Test
+    void directoryDetailsSummaryAndTenantAuthorization() throws Exception {
+        String suffix = UUID.randomUUID().toString();
+        Company company = company(suffix);
+        UserAccount admin = account(company.getId(), null, UserRole.COMPANY_ADMIN,
+                "directory-" + suffix + "@example.com", "CompanyAdminPassword123");
+        String superToken = login("integration-super@example.com", "IntegrationSuperPassword123", "192.0.2.120");
+        String result = mockMvc.perform(get("/api/v1/companies")
+                        .param("search", suffix).param("size", "1")
+                        .param("sort", "companyName,asc").header("Authorization", bearer(superToken)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        JsonNode data = objectMapper.readTree(result).get("data");
+        assertEquals(1, data.get("totalElements").asInt());
+        assertEquals(company.getId().toString(), data.get("content").get(0).get("id").asText());
+        assertEquals(admin.getEmail(), data.get("content").get(0).get("companyAdmin").get("email").asText());
+        assertEquals("ACTIVE", data.get("content").get(0).get("companyAdmin").get("activationStatus").asText());
+        mockMvc.perform(get("/api/v1/companies/{id}", company.getId())
+                        .header("Authorization", bearer(superToken))).andExpect(status().isOk());
+        String summary = mockMvc.perform(get("/api/v1/companies/summary").header("Authorization", bearer(superToken)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        JsonNode counts = objectMapper.readTree(summary).get("data");
+        assertEquals(jdbc.queryForObject("SELECT count(*) FROM companies", Long.class),
+                counts.get("totalCompanies").asLong());
+        assertEquals(jdbc.queryForObject("SELECT count(*) FROM companies WHERE status='ACTIVE'", Long.class),
+                counts.get("activeCompanies").asLong());
+        assertEquals(jdbc.queryForObject("SELECT count(*) FROM companies WHERE status='INACTIVE'", Long.class),
+                counts.get("suspendedCompanies").asLong());
+        assertEquals(jdbc.queryForObject("SELECT count(*) FROM companies WHERE status='ARCHIVED'", Long.class),
+                counts.get("archivedCompanies").asLong());
+        mockMvc.perform(get("/api/v1/companies").param("sort", "email,asc")
+                        .header("Authorization", bearer(superToken))).andExpect(status().isBadRequest());
+        String adminToken = login(admin.getEmail(), "CompanyAdminPassword123", "192.0.2.121");
+        mockMvc.perform(get("/api/v1/companies").header("Authorization", bearer(adminToken)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/companies/{id}", company.getId()).header("Authorization", bearer(adminToken)))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void suspensionArchiveAndRestoreNeverReviveOldTokens() throws Exception {
+        String suffix = UUID.randomUUID().toString();
+        Company company = company("policy-" + suffix);
+        UserAccount admin = account(company.getId(), null, UserRole.COMPANY_ADMIN,
+                "policy-" + suffix + "@example.com", "CompanyAdminPassword123");
+        UserAccount disabled = account(company.getId(), null, UserRole.HR,
+                "disabled-" + suffix + "@example.com", "CompanyAdminPassword123");
+        disabled.deactivate();
+        users.save(disabled);
+        Company other = company("unaffected-" + suffix);
+        UserAccount otherAdmin = account(other.getId(), null, UserRole.COMPANY_ADMIN,
+                "other-" + suffix + "@example.com", "CompanyAdminPassword123");
+        String otherToken = login(otherAdmin.getEmail(), "CompanyAdminPassword123", "192.0.2.128");
+        String superToken = login("integration-super@example.com", "IntegrationSuperPassword123", "192.0.2.122");
+        String oldToken = login(admin.getEmail(), "CompanyAdminPassword123", "192.0.2.123");
+        String reason = "{\"reason\":\"Approved operational review\"}";
+        for (String action : List.of("suspend", "reactivate", "archive", "restore", "reactivate")) {
+            mockMvc.perform(post("/api/v1/companies/{id}/" + action, company.getId())
+                            .contentType(MediaType.APPLICATION_JSON).content(reason)
+                            .header("Authorization", bearer(superToken)))
+                    .andExpect(status().isOk());
+            assertUnauthorized("/api/v1/companies/me", oldToken);
+            mockMvc.perform(get("/api/v1/companies/me").header("Authorization", bearer(otherToken)))
+                    .andExpect(status().isOk());
+            if (action.equals("suspend") || action.equals("archive") || action.equals("restore")) {
+                mockMvc.perform(post("/api/v1/auth/login").with(remoteAddress("192.0.2.129"))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(new LoginRequest(
+                                        admin.getEmail(), "CompanyAdminPassword123"))))
+                        .andExpect(status().isForbidden());
+            }
+            if (action.equals("archive")) {
+                mockMvc.perform(post("/api/v1/auth/password-reset/request").with(remoteAddress("192.0.2.130"))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(java.util.Map.of("email", admin.getEmail()))))
+                        .andExpect(status().isAccepted())
+                        .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                                .jsonPath("$.data.developmentToken").doesNotExist());
+                mockMvc.perform(get("/api/v1/companies").param("search", company.getId().toString())
+                                .header("Authorization", bearer(superToken)))
+                        .andExpect(status().isOk())
+                        .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                                .jsonPath("$.data.totalElements").value(0));
+                mockMvc.perform(get("/api/v1/companies").param("search", company.getId().toString()).param("status", "ARCHIVED")
+                                .header("Authorization", bearer(superToken)))
+                        .andExpect(status().isOk())
+                        .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                                .jsonPath("$.data.totalElements").value(1));
+            }
+            if (action.equals("restore")) {
+                assertEquals(CompanyStatus.INACTIVE, companies.findById(company.getId()).orElseThrow().getStatus());
+            }
+        }
+        String freshToken = login(admin.getEmail(), "CompanyAdminPassword123", "192.0.2.124");
+        mockMvc.perform(get("/api/v1/companies/me").header("Authorization", bearer(freshToken)))
+                .andExpect(status().isOk());
+        assertFalse(users.findById(disabled.getId()).orElseThrow().isActive());
+        mockMvc.perform(get("/api/v1/companies/{id}/history", company.getId())
+                        .header("Authorization", bearer(superToken)))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .jsonPath("$.data.length()").value(5));
+    }
+
+    @Test
+    void resendSupersedesSetupTokenAndUsesDurableOutbox() throws Exception {
+        String superToken = login("integration-super@example.com", "IntegrationSuperPassword123", "192.0.2.125");
+        String response = mockMvc.perform(post("/api/v1/companies").contentType(MediaType.APPLICATION_JSON)
+                        .content(companyRequest()).header("Authorization", bearer(superToken)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        JsonNode data = objectMapper.readTree(response).get("data");
+        UUID companyId = UUID.fromString(data.get("companyId").asText());
+        String oldToken = data.get("passwordSetupToken").asText();
+        org.mockito.Mockito.doReturn(false).when(developmentDelivery).exposesDevelopmentToken();
+        String resend = mockMvc.perform(post("/api/v1/companies/{id}/admin/activation/resend", companyId)
+                        .header("Authorization", bearer(superToken)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertFalse(resend.contains(oldToken));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT count(*) FROM company_activation_resend_history WHERE company_id=?", Integer.class, companyId));
+        mockMvc.perform(post("/api/v1/companies/{id}/admin/activation/resend", companyId)
+                        .header("Authorization", bearer(superToken)))
+                .andExpect(status().isTooManyRequests());
+        mockMvc.perform(post("/api/v1/auth/activate").contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(java.util.Map.of(
+                                "token", oldToken, "password", "CompanyAdminPassword123"))))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/companies/{id}", companyId).header("Authorization", bearer(superToken)))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .jsonPath("$.data.companyAdmin.activationStatus").value("PENDING"));
+    }
+
+    @Test
+    void everyTenantRoleIsDeniedPlatformManagement() throws Exception {
+        UUID id = UUID.randomUUID();
+        for (String role : List.of("COMPANY_ADMIN", "HR", "MANAGER", "EMPLOYEE")) {
+            for (String path : List.of("/api/v1/companies", "/api/v1/companies/summary",
+                    "/api/v1/companies/" + id, "/api/v1/companies/" + id + "/history")) {
+                mockMvc.perform(get(path).with(user("tenant-user").roles(role))).andExpect(status().isForbidden());
+            }
+            for (String action : List.of("suspend", "reactivate", "archive", "restore")) {
+                mockMvc.perform(post("/api/v1/companies/{id}/" + action, id)
+                                .with(user("tenant-user").roles(role))
+                                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"test\"}"))
+                        .andExpect(status().isForbidden());
+            }
+            mockMvc.perform(post("/api/v1/companies/{id}/admin/activation/resend", id)
+                            .with(user("tenant-user").roles(role))).andExpect(status().isForbidden());
+        }
+    }
+
+    @Test
+    void lifecycleRollbackPreservesStatusAndTokenVersionWhenAuditInsertFails() {
+        Company company = company("rollback-" + UUID.randomUUID());
+        UserAccount admin = account(company.getId(), null, UserRole.COMPANY_ADMIN,
+                "rollback-" + UUID.randomUUID() + "@example.com", "CompanyAdminPassword123");
+        var fakeActor = new com.workmark.security.CurrentUser(UUID.randomUUID(), null, null,
+                "missing@example.com", "unused", UserRole.SUPER_ADMIN, 0);
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                () -> companyService.setStatus(company.getId(), CompanyStatus.INACTIVE, "reason", fakeActor));
+        assertEquals(CompanyStatus.ACTIVE, companies.findById(company.getId()).orElseThrow().getStatus());
+        assertEquals(0, users.findById(admin.getId()).orElseThrow().getTokenVersion());
+    }
+
+    @Test
+    void staleConcurrentAccountUpdateCannotRestoreOldTokenVersion() throws Exception {
+        Company company = company("race-" + UUID.randomUUID());
+        UserAccount admin = account(company.getId(), null, UserRole.COMPANY_ADMIN,
+                "race-" + UUID.randomUUID() + "@example.com", "CompanyAdminPassword123");
+        String oldToken = login(admin.getEmail(), "CompanyAdminPassword123", "192.0.2.126");
+        String superToken = login("integration-super@example.com", "IntegrationSuperPassword123", "192.0.2.127");
+        CountDownLatch loaded = new CountDownLatch(1);
+        CountDownLatch changed = new CountDownLatch(1);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> staleUpdate = executor.submit(() -> assertThrows(RuntimeException.class, () ->
+                    new org.springframework.transaction.support.TransactionTemplate(transactionManager)
+                            .executeWithoutResult(status -> {
+                                UserAccount stale = users.findById(admin.getId()).orElseThrow();
+                                loaded.countDown();
+                                try {
+                                    if (!changed.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Timed out");
+                                } catch (InterruptedException exception) {
+                                    Thread.currentThread().interrupt();
+                                    throw new IllegalStateException(exception);
+                                }
+
+                                stale.invalidateTokens();
+                                users.flush();
+                            })));
+            assertTrue(loaded.await(10, TimeUnit.SECONDS));
+            for (String action : List.of("suspend", "reactivate")) {
+                mockMvc.perform(post("/api/v1/companies/{id}/" + action, company.getId())
+                                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"race test\"}")
+                                .header("Authorization", bearer(superToken)))
+                        .andExpect(status().isOk());
+            }
+            changed.countDown();
+            staleUpdate.get(10, TimeUnit.SECONDS);
+            assertUnauthorized("/api/v1/companies/me", oldToken);
+            assertTrue(users.findById(admin.getId()).orElseThrow().getTokenVersion() > 0);
+        } finally {
+            changed.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void loginStartedBeforeSuspensionCannotCreateAValidTokenAfterReactivation() throws Exception {
+        Company company = company("login-race-" + UUID.randomUUID());
+        String email = "login-race-" + UUID.randomUUID() + "@example.com";
+        account(company.getId(), null, UserRole.COMPANY_ADMIN, email, "CompanyAdminPassword123");
+        String superToken = login("integration-super@example.com", "IntegrationSuperPassword123", "192.0.2.132");
+        CountDownLatch principalLoaded = new CountDownLatch(1);
+        CountDownLatch resumeLogin = new CountDownLatch(1);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            Object principal = invocation.callRealMethod();
+            if (email.equals(invocation.getArgument(0))) {
+                principalLoaded.countDown();
+                if (!resumeLogin.await(20, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Timed out waiting to resume login");
+                }
+            }
+            return principal;
+        }).when(userDetailsService).loadUserByUsername(org.mockito.ArgumentMatchers.anyString());
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<String> inFlightLogin = executor.submit(
+                    () -> login(email, "CompanyAdminPassword123", "192.0.2.133"));
+            assertTrue(principalLoaded.await(20, TimeUnit.SECONDS));
+            for (String action : List.of("suspend", "reactivate")) {
+                mockMvc.perform(post("/api/v1/companies/{id}/" + action, company.getId())
+                                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"test\"}")
+                                .header("Authorization", bearer(superToken)))
+                        .andExpect(status().isOk());
+            }
+            resumeLogin.countDown();
+            assertUnauthorized("/api/v1/auth/me", inFlightLogin.get(20, TimeUnit.SECONDS));
+            String freshToken = login(email, "CompanyAdminPassword123", "192.0.2.134");
+            mockMvc.perform(get("/api/v1/auth/me").header("Authorization", bearer(freshToken)))
+                    .andExpect(status().isOk());
+        } finally {
+            resumeLogin.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void concurrentSuspensionsSerializeAndAuditOnlyOneTransition() throws Exception {
+        Company company = company("concurrent-" + UUID.randomUUID());
+        UserAccount admin = account(company.getId(), null, UserRole.COMPANY_ADMIN,
+                "concurrent-" + UUID.randomUUID() + "@example.com", "CompanyAdminPassword123");
+        UserAccount platform = users.findByEmailIgnoreCase("integration-super@example.com").orElseThrow();
+        var actor = new com.workmark.security.CurrentUser(platform.getId(), null, null, platform.getEmail(),
+                "unused", UserRole.SUPER_ADMIN, platform.getTokenVersion());
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<Integer> suspend = () -> {
+                if (!start.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Timed out");
+                try {
+                    companyService.transition(company.getId(), CompanyStatus.INACTIVE, "reason", actor,
+                            CompanyStatus.ACTIVE);
+                    return 200;
+                } catch (com.workmark.common.exception.ApiException exception) {
+                    return exception.getStatus().value();
+                }
+            };
+            Future<Integer> one = workers.submit(suspend);
+            Future<Integer> two = workers.submit(suspend);
+            start.countDown();
+            assertEquals(java.util.Set.of(200, 409), java.util.Set.of(one.get(15, TimeUnit.SECONDS),
+                    two.get(15, TimeUnit.SECONDS)));
+            assertEquals(1, jdbc.queryForObject(
+                    "SELECT count(*) FROM company_status_history WHERE company_id=?", Integer.class, company.getId()));
+            assertEquals(1, users.findById(admin.getId()).orElseThrow().getTokenVersion());
+        } finally {
+            start.countDown();
+            workers.shutdownNow();
+        }
     }
 
     @Test

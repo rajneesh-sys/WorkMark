@@ -16,13 +16,13 @@ public class CompanyStatusHistoryWriter {
         this.jdbc = jdbc;
     }
 
-    public void record(UUID companyId, UUID actorId, CompanyStatus previous, CompanyStatus current) {
+    public void record(UUID companyId, UUID actorId, CompanyStatus previous, CompanyStatus current, String reason) {
         Instant now = Instant.now();
         jdbc.update("""
                 INSERT INTO company_status_history
-                    (id, company_id, actor_id, previous_status, new_status, changed_at, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    (id, company_id, actor_id, previous_status, new_status, changed_at, created_at, updated_at, reason)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, UUID.randomUUID(), companyId, actorId, previous.name(), current.name(),
-                Timestamp.from(now), Timestamp.from(now), Timestamp.from(now));
+                Timestamp.from(now), Timestamp.from(now), Timestamp.from(now), reason);
     }
 }

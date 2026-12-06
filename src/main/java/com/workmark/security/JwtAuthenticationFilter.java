@@ -1,8 +1,7 @@
 package com.workmark.security;
 
 import com.workmark.auth.service.CustomUserDetailsService;
-import com.workmark.company.entity.CompanyStatus;
-import com.workmark.company.repository.CompanyRepository;
+import com.workmark.auth.repository.UserAccountRepository;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
@@ -21,13 +20,13 @@ import java.io.IOException;
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final JwtService jwtService;
     private final CustomUserDetailsService userDetailsService;
-    private final CompanyRepository companies;
+    private final UserAccountRepository users;
 
     public JwtAuthenticationFilter(JwtService jwtService, CustomUserDetailsService userDetailsService,
-                                   CompanyRepository companies) {
+                                   UserAccountRepository users) {
         this.jwtService = jwtService;
         this.userDetailsService = userDetailsService;
-        this.companies = companies;
+        this.users = users;
     }
 
     @Override
@@ -45,9 +44,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     chain.doFilter(request, response);
                     return;
                 }
-                boolean tenantActive = user.getCompanyId() == null || companies.findById(user.getCompanyId())
-                        .map(company -> company.getStatus() == CompanyStatus.ACTIVE).orElse(false);
-                if (tokenVersion == user.getTokenVersion() && tenantActive) {
+                if (tokenVersion == user.getTokenVersion()
+                        && users.isTokenCurrentlyValid(user.getId(), tokenVersion)) {
                     UsernamePasswordAuthenticationToken authentication =
                             new UsernamePasswordAuthenticationToken(user, null, user.getAuthorities());
                     SecurityContextHolder.getContext().setAuthentication(authentication);

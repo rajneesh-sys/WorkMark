@@ -30,5 +30,7 @@ logging:
   level:
     root: INFO
 app:
+  auth:
+    smtp-enabled: true
   mail:
     from: ${SMTP_FROM}

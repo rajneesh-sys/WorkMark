@@ -77,6 +77,18 @@ class PostgresAccountTokenOutboxIntegrationTest {
     @BeforeEach
     void clearOutbox() {
         jdbc.update("DELETE FROM account_token_outbox");
+        jdbc.update("""
+                INSERT INTO companies(id, company_name, email, status, time_zone_id, created_at, updated_at)
+                VALUES ('00000000-0000-0000-0000-000000000001', 'Test', 'outbox-company@example.com',
+                        'ACTIVE', 'UTC', now(), now()) ON CONFLICT (id) DO UPDATE SET status='ACTIVE'
+                """);
+        jdbc.update("""
+                INSERT INTO user_accounts(id, company_id, display_name, email, role, active, token_version,
+                                          row_version, created_at, updated_at)
+                VALUES ('00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001',
+                        'Example Person', 'person@example.com', 'COMPANY_ADMIN', false, 0, 0, now(), now())
+                ON CONFLICT (id) DO NOTHING
+                """);
         reset(delivery);
     }
 
@@ -177,6 +189,17 @@ class PostgresAccountTokenOutboxIntegrationTest {
     }
 
     @Test
+    void archivedCompanyNeverReceivesQueuedMessages() {
+        enqueue(TOKEN, clock.instant().plusSeconds(600));
+        UUID id = latestId();
+        jdbc.update("UPDATE companies SET status='ARCHIVED' WHERE id=?",
+                UUID.fromString("00000000-0000-0000-0000-000000000001"));
+        outbox.processPendingBatch();
+        assertEquals("EXPIRED", status(id));
+        verifyNoInteractions(delivery);
+    }
+
+    @Test
     void concurrentWorkersCannotClaimTheSameMessageAtOnce() throws Exception {
         enqueue(TOKEN, clock.instant().plusSeconds(600));
         UUID id = latestId();
@@ -205,6 +228,15 @@ class PostgresAccountTokenOutboxIntegrationTest {
     }
 
     private void enqueue(String token, Instant expiresAt) {
+        String hash;
+        try {
+            hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(token.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException exception) {
+            throw new IllegalStateException(exception);
+        }
+        jdbc.update("UPDATE user_accounts SET activation_token_hash=?, activation_expires_at=? WHERE email=?",
+                hash, Timestamp.from(expiresAt), "person@example.com");
         outbox.enqueue("person@example.com", "Example Person", token, expiresAt,
                 AccountTokenDelivery.Purpose.PASSWORD_SETUP);
     }

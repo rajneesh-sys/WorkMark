@@ -13,6 +13,16 @@ spring:
           time_zone: UTC
   flyway:
     enabled: true
+  mail:
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+            required: true
+          ssl:
+            checkserveridentity: true
 management:
   endpoints:
     web:
@@ -31,6 +41,8 @@ springdoc:
 server:
   port: ${SERVER_PORT:8080}
 app:
+  frontend:
+    base-url: ${WORKMARK_FRONTEND_BASE_URL:}
   jwt:
     secret: ${JWT_SECRET}
     expiration-seconds: ${JWT_EXPIRATION_SECONDS:3600}
@@ -38,6 +50,7 @@ app:
     audience: ${JWT_AUDIENCE:workmark-api}
   auth:
     activation-token-ttl: ${ACCOUNT_ACTIVATION_TTL:PT24H}
+    activation-resend-cooldown: ${ACCOUNT_ACTIVATION_RESEND_COOLDOWN:PT60S}
     password-reset-ttl: ${PASSWORD_RESET_TTL:PT30M}
     password-reset-cooldown: ${PASSWORD_RESET_COOLDOWN:PT60S}
     outbox:

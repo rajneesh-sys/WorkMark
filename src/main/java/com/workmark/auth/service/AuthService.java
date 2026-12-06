@@ -285,10 +285,20 @@ public class AuthService {
             return new PasswordResetRequestResponse(null);
         }
         passwordResetRateLimiter.recordRequest(remoteAddress, normalizedEmail);
+        UserAccount candidate = users.findByEmailIgnoreCase(normalizedEmail)
+                .filter(UserAccount::isActive)
+                .orElse(null);
+        if (candidate == null) {
+            return new PasswordResetRequestResponse(null);
+        }
+        if (candidate.getCompanyId() != null && companies.findForUpdateById(candidate.getCompanyId())
+                .map(company -> company.getStatus() != CompanyStatus.ACTIVE).orElse(true)) {
+            return new PasswordResetRequestResponse(null);
+        }
         UserAccount user = users.findForUpdateByEmailIgnoreCase(normalizedEmail)
                 .filter(UserAccount::isActive)
                 .orElse(null);
-        if (user == null) {
+        if (user == null || !java.util.Objects.equals(candidate.getCompanyId(), user.getCompanyId())) {
             return new PasswordResetRequestResponse(null);
         }
         Instant now = clock.instant();

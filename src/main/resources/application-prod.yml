@@ -35,6 +35,8 @@ springdoc:
   swagger-ui:
     enabled: ${SWAGGER_ENABLED:false}
 app:
+  auth:
+    smtp-enabled: true
   api-docs:
     public: ${SWAGGER_PUBLIC:false}
   mail:

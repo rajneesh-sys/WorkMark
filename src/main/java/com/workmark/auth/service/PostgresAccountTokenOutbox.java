@@ -136,13 +136,44 @@ public class PostgresAccountTokenOutbox implements AccountTokenOutbox {
                 markExpired(message);
                 return;
             }
-            delivery.deliver(payload.recipient(), payload.displayName(), payload.token(), payload.expiresAt(),
-                    payload.purpose(), message.id.toString());
+            Boolean sent = transactions.execute(status -> {
+                List<UUID> companyIds = jdbc.query("""
+                        SELECT company_id FROM user_accounts WHERE lower(email) = lower(?)
+                        """, (rs, row) -> rs.getObject("company_id", UUID.class), payload.recipient());
+                if (companyIds.isEmpty()) return false;
+                UUID companyId = companyIds.get(0);
+                if (companyId != null) {
+                    List<String> statuses = jdbc.query("SELECT status FROM companies WHERE id = ? FOR UPDATE",
+                            (rs, row) -> rs.getString(1), companyId);
+                    if (statuses.isEmpty() || !"ACTIVE".equals(statuses.get(0))) return false;
+                }
+                List<Boolean> valid = jdbc.query("""
+                        SELECT active, activation_token_hash, activation_expires_at,
+                               password_reset_token_hash, password_reset_expires_at
+                        FROM user_accounts WHERE lower(email) = lower(?) FOR UPDATE
+                        """, (rs, row) -> {
+                    boolean setup = payload.purpose() == AccountTokenDelivery.Purpose.PASSWORD_SETUP;
+                    String hash = rs.getString(setup ? "activation_token_hash" : "password_reset_token_hash");
+                    Timestamp expires = rs.getTimestamp(setup ? "activation_expires_at" : "password_reset_expires_at");
+                    return (setup ? !rs.getBoolean("active") : rs.getBoolean("active"))
+                            && tokenHash(payload.token()).equals(hash)
+                            && expires != null && expires.toInstant().isAfter(clock.instant());
+                }, payload.recipient());
+                if (valid.isEmpty() || !valid.get(0)) return false;
+                delivery.deliver(payload.recipient(), payload.displayName(), payload.token(), payload.expiresAt(),
+                        payload.purpose(), message.id.toString());
+                return true;
+            });
+            if (!Boolean.TRUE.equals(sent)) {
+                markExpired(message);
+                return;
+            }
             if (complete(message, "DELIVERED", null, true)) {
                 meters.counter("workmark.account_token_outbox.deliveries", "outcome", "delivered").increment();
                 log.info("Account token email delivered; messageId={} attempt={}",
                         message.id, message.attemptCount);
             }
+
         } catch (RuntimeException exception) {
             String category = failureCategory(exception);
             boolean exhausted = message.attemptCount >= maxAttempts;
@@ -153,6 +184,15 @@ public class PostgresAccountTokenOutbox implements AccountTokenOutbox {
                 log.warn("Account token email delivery failed; messageId={} attempt={} category={} exhausted={}",
                         message.id, message.attemptCount, category, exhausted);
             }
+        }
+    }
+
+    private String tokenHash(String token) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(token.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is unavailable", exception);
         }
     }
 

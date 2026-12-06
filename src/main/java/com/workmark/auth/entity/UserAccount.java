@@ -7,6 +7,7 @@ import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -31,6 +32,8 @@ public class UserAccount extends AuditedEntity {
     private String activationTokenHash;
     @Column(name = "activation_expires_at")
     private Instant activationExpiresAt;
+    @Column(name = "activation_resent_at")
+    private Instant activationResentAt;
     @Column(name = "password_reset_token_hash", length = 64)
     private String passwordResetTokenHash;
     @Column(name = "password_reset_expires_at")
@@ -44,6 +47,9 @@ public class UserAccount extends AuditedEntity {
     private boolean active;
     @Column(name = "token_version", nullable = false)
     private int tokenVersion;
+    @Version
+    @Column(name = "row_version", nullable = false)
+    private long rowVersion;
 
     protected UserAccount() {}
     public UserAccount(UUID companyId, String email, String passwordHash, UserRole role) {
@@ -67,6 +73,7 @@ public class UserAccount extends AuditedEntity {
     public String getPasswordHash() { return passwordHash; }
     public String getActivationTokenHash() { return activationTokenHash; }
     public Instant getActivationExpiresAt() { return activationExpiresAt; }
+    public Instant getActivationResentAt() { return activationResentAt; }
     public String getPasswordResetTokenHash() { return passwordResetTokenHash; }
     public Instant getPasswordResetExpiresAt() { return passwordResetExpiresAt; }
     public Instant getPasswordResetRequestedAt() { return passwordResetRequestedAt; }
@@ -93,6 +100,10 @@ public class UserAccount extends AuditedEntity {
         passwordResetTokenHash = null;
         passwordResetExpiresAt = null;
         passwordResetRequestedAt = null;
+    }
+    public void resendActivation(String tokenHash, Instant expiresAt, Instant now) {
+        requireActivation(tokenHash, expiresAt);
+        activationResentAt = now;
     }
     public void activate(String encodedPassword) {
         passwordHash = encodedPassword;

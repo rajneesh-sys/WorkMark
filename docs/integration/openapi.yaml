@@ -4,8 +4,8 @@ info:
   version: "1.0"
   description: >-
     Static contract for implemented authentication/account activation and company
-    operations verified against backend source at commit
-    37b87392f5fe86deeebe195491aed9f1f29fec27. This document intentionally omits
+    operations in the uncommitted working tree based on commit
+    cfa337f0234c67a8a7819e1a905bc80bf833dcdc. This document intentionally omits
     unsupported operations. Authorization is role-based; no OAuth scopes are
     implemented. Public API documentation need not be enabled to use this file.
 servers:
@@ -140,6 +140,55 @@ paths:
         "500":
           $ref: "#/components/responses/ServerError"
   /companies:
+    get:
+      tags: [Companies]
+      operationId: listPlatformCompanies
+      summary: Search the Super Admin company directory
+      description: >-
+        Excludes archived companies by default. Search matches company name or
+        primary administrator email as a substring, or company UUID exactly.
+        Default sort createdAt descending; ID ascending is added as a tie-breaker.
+        Maximum page size is 100. No company code is stored.
+      security:
+        - BearerAuth: []
+      x-required-roles: [SUPER_ADMIN]
+      parameters:
+        - name: search
+          in: query
+          schema: {type: string, maxLength: 254}
+        - name: status
+          in: query
+          schema: {$ref: "#/components/schemas/PlatformCompanyStatus"}
+        - name: page
+          in: query
+          schema: {type: integer, minimum: 0, default: 0}
+        - name: size
+          in: query
+          description: Values above 100 are capped.
+          schema: {type: integer, minimum: 1, default: 20}
+        - name: sort
+          in: query
+          description: Repeatable field,direction; fields id, companyName, createdAt, status, timeZoneId.
+          schema:
+            type: array
+            items: {type: string}
+          style: form
+          explode: true
+      responses:
+        "200":
+          description: Company page.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponseBase"
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/PlatformCompanyPage"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "500": {$ref: "#/components/responses/ServerError"}
     post:
       tags: [Companies]
       operationId: registerCompany
@@ -195,6 +244,190 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
+  /companies/summary:
+    get:
+      tags: [Companies]
+      operationId: getCompanySummary
+      summary: Count companies by lifecycle and pending administrator activation
+      description: Pending counts companies with at least one inactive admin holding a setup hash, including expired tokens.
+      security:
+        - BearerAuth: []
+      x-required-roles: [SUPER_ADMIN]
+      responses:
+        "200":
+          description: Company summary.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponseBase"
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/CompanySummary"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "500": {$ref: "#/components/responses/ServerError"}
+  /companies/{id}:
+    get:
+      tags: [Companies]
+      operationId: getPlatformCompany
+      summary: Get company details by ID
+      security:
+        - BearerAuth: []
+      x-required-roles: [SUPER_ADMIN]
+      parameters:
+        - $ref: "#/components/parameters/CompanyId"
+      responses:
+        "200":
+          description: Company details.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponseBase"
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/PlatformCompany"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/ServerError"}
+  /companies/{id}/history:
+    get:
+      tags: [Companies]
+      operationId: getCompanyHistory
+      summary: Get immutable company lifecycle history
+      description: Newest first; historical pre-V15 records can have null reason.
+      security:
+        - BearerAuth: []
+      x-required-roles: [SUPER_ADMIN]
+      parameters:
+        - $ref: "#/components/parameters/CompanyId"
+      responses:
+        "200":
+          description: Unpaginated history.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, message, data, timestamp]
+                properties:
+                  success: {type: boolean}
+                  message: {type: string}
+                  timestamp: {type: string, format: date-time}
+                  data:
+                    type: array
+                    items: {$ref: "#/components/schemas/CompanyHistory"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/ServerError"}
+  /companies/{id}/suspend:
+    post:
+      tags: [Companies]
+      operationId: suspendCompany
+      summary: Suspend an active company and invalidate its JWTs
+      security: [{BearerAuth: []}]
+      x-required-roles: [SUPER_ADMIN]
+      parameters:
+        - $ref: "#/components/parameters/CompanyId"
+      requestBody: {$ref: "#/components/requestBodies/LifecycleReason"}
+      responses:
+        "200": {$ref: "#/components/responses/LifecycleSuccess"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "500": {$ref: "#/components/responses/ServerError"}
+  /companies/{id}/reactivate:
+    post:
+      tags: [Companies]
+      operationId: reactivateCompany
+      summary: Reactivate a suspended company
+      description: Previously issued JWTs remain invalid.
+      security: [{BearerAuth: []}]
+      x-required-roles: [SUPER_ADMIN]
+      parameters:
+        - $ref: "#/components/parameters/CompanyId"
+      requestBody: {$ref: "#/components/requestBodies/LifecycleReason"}
+      responses:
+        "200": {$ref: "#/components/responses/LifecycleSuccess"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "500": {$ref: "#/components/responses/ServerError"}
+  /companies/{id}/archive:
+    post:
+      tags: [Companies]
+      operationId: archiveCompany
+      summary: Archive an active or suspended company
+      security: [{BearerAuth: []}]
+      x-required-roles: [SUPER_ADMIN]
+      parameters:
+        - $ref: "#/components/parameters/CompanyId"
+      requestBody: {$ref: "#/components/requestBodies/LifecycleReason"}
+      responses:
+        "200": {$ref: "#/components/responses/LifecycleSuccess"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "500": {$ref: "#/components/responses/ServerError"}
+  /companies/{id}/restore:
+    post:
+      tags: [Companies]
+      operationId: restoreCompany
+      summary: Restore an archived company to suspended status
+      security: [{BearerAuth: []}]
+      x-required-roles: [SUPER_ADMIN]
+      parameters:
+        - $ref: "#/components/parameters/CompanyId"
+      requestBody: {$ref: "#/components/requestBodies/LifecycleReason"}
+      responses:
+        "200": {$ref: "#/components/responses/LifecycleSuccess"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "500": {$ref: "#/components/responses/ServerError"}
+  /companies/{id}/admin/activation/resend:
+    post:
+      tags: [Companies]
+      operationId: resendCompanyAdminActivation
+      summary: Queue a fresh administrator activation email
+      description: >-
+        Requires an active company and exactly one pending administrator.
+        Default cooldown is 60 seconds. Never returns a token. SMTP is required.
+      security: [{BearerAuth: []}]
+      x-required-roles: [SUPER_ADMIN]
+      parameters:
+        - $ref: "#/components/parameters/CompanyId"
+      responses:
+        "200":
+          description: Activation instructions queued; data is null.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponseBase"
+                  - type: object
+                    properties:
+                      data: {type: object, nullable: true}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+        "500": {$ref: "#/components/responses/ServerError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
   /companies/me:
     get:
       tags: [Companies]
@@ -276,9 +509,8 @@ paths:
       operationId: setCompanyStatus
       summary: Set company status
       description: >-
-        Super Admin only. ACTIVE and INACTIVE are the only statuses. Actual
-        changes are recorded in immutable status history; setting the current
-        status again is a no-op. This is not an archive, restore, or delete API.
+        Super Admin only. INACTIVE represents suspended; ARCHIVED is supported.
+        A reason is mandatory. Invalid or repeated transitions return 409.
       security:
         - BearerAuth: []
       x-required-roles: [SUPER_ADMIN]
@@ -296,6 +528,10 @@ paths:
           description: Desired company status.
           schema:
             $ref: "#/components/schemas/CompanyStatus"
+        - name: reason
+          in: query
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 1000, pattern: '\S'}
       responses:
         "200":
           description: Company status set.
@@ -308,21 +544,60 @@ paths:
                     properties:
                       data:
                         $ref: "#/components/schemas/CompanyView"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
 components:
+  parameters:
+    CompanyId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+  requestBodies:
+    LifecycleReason:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/LifecycleRequest"}
+          example:
+            reason: Approved operational review
   securitySchemes:
     BearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
   responses:
+    LifecycleSuccess:
+      description: >-
+        Transition complete. CompanyView status INACTIVE denotes conceptual SUSPENDED.
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/ApiResponseBase"
+              - type: object
+                properties:
+                  data: {$ref: "#/components/schemas/CompanyView"}
+    TooManyRequests:
+      description: Activation resend cooldown is active.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+    ServiceUnavailable:
+      description: SMTP delivery is not enabled for activation resend.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorEnvelope"}
     BadRequest:
       description: Request validation failed, body malformed, or token/status/timezone invalid.
       content:
@@ -558,7 +833,78 @@ components:
           description: If non-null, must be a valid IANA timezone; null preserves current value.
     CompanyStatus:
       type: string
-      enum: [ACTIVE, INACTIVE]
+      description: INACTIVE represents conceptual SUSPENDED.
+      enum: [ACTIVE, INACTIVE, ARCHIVED]
+    PlatformCompanyStatus:
+      type: string
+      enum: [ACTIVE, SUSPENDED, ARCHIVED]
+    LifecycleRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: {type: string, minLength: 1, maxLength: 1000, pattern: '\S'}
+    CompanyAdmin:
+      type: object
+      required: [id, name, email, activationStatus]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string, nullable: true}
+        email: {type: string, format: email}
+        activationStatus:
+          type: string
+          enum: [ACTIVE, PENDING, EXPIRED, INACTIVE]
+    PlatformCompany:
+      type: object
+      required: [id, companyName, email, phone, address, timeZoneId, status, createdAt, updatedAt, companyAdmin, employeeCount]
+      properties:
+        id: {type: string, format: uuid}
+        companyName: {type: string}
+        email: {type: string, format: email}
+        phone: {type: string, nullable: true}
+        address: {type: string, nullable: true}
+        timeZoneId: {type: string}
+        status: {$ref: "#/components/schemas/PlatformCompanyStatus"}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+        companyAdmin:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/CompanyAdmin"
+          nullable: true
+        employeeCount: {type: integer, format: int64, minimum: 0}
+    PlatformCompanyPage:
+      type: object
+      required: [content, pageNumber, pageSize, totalElements, totalPages, first, last]
+      properties:
+        content:
+          type: array
+          items: {$ref: "#/components/schemas/PlatformCompany"}
+        pageNumber: {type: integer}
+        pageSize: {type: integer}
+        totalElements: {type: integer, format: int64}
+        totalPages: {type: integer}
+        first: {type: boolean}
+        last: {type: boolean}
+    CompanySummary:
+      type: object
+      required: [totalCompanies, activeCompanies, suspendedCompanies, archivedCompanies, pendingAdminActivationCompanies]
+      properties:
+        totalCompanies: {type: integer, format: int64}
+        activeCompanies: {type: integer, format: int64}
+        suspendedCompanies: {type: integer, format: int64}
+        archivedCompanies: {type: integer, format: int64}
+        pendingAdminActivationCompanies: {type: integer, format: int64}
+    CompanyHistory:
+      type: object
+      required: [id, companyId, previousStatus, newStatus, actorId, changedAt, reason]
+      properties:
+        id: {type: string, format: uuid}
+        companyId: {type: string, format: uuid}
+        previousStatus: {$ref: "#/components/schemas/PlatformCompanyStatus"}
+        newStatus: {$ref: "#/components/schemas/PlatformCompanyStatus"}
+        actorId: {type: string, format: uuid}
+        changedAt: {type: string, format: date-time}
+        reason: {type: string, nullable: true}
     CompanyView:
       type: object
       required: [id, companyName, email, timeZoneId, status, createdAt, updatedAt]

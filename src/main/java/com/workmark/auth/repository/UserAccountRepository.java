@@ -20,8 +20,22 @@ public interface UserAccountRepository extends JpaRepository<UserAccount, UUID> 
     Optional<UserAccount> findForUpdateByEmailIgnoreCase(@Param("email") String email);
     boolean existsByEmailIgnoreCase(String email);
     boolean existsByRole(UserRole role);
+    @Query("""
+            select count(u) > 0 from UserAccount u
+            where u.id = :userId and u.active = true and u.tokenVersion = :version
+              and (u.companyId is null or exists (
+                  select c.id from Company c where c.id = u.companyId
+                    and c.status = com.workmark.company.entity.CompanyStatus.ACTIVE))
+            """)
+    boolean isTokenCurrentlyValid(@Param("userId") UUID userId, @Param("version") int version);
+    @Modifying
+    @Query("update UserAccount u set u.tokenVersion = u.tokenVersion + 1, u.rowVersion = u.rowVersion + 1 where u.companyId = :companyId")
+    int invalidateCompanyTokens(@Param("companyId") UUID companyId);
     long countByRole(UserRole role);
     List<UserAccount> findAllByCompanyIdAndEmployeeIdAndActiveTrue(UUID companyId, UUID employeeId);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from UserAccount u where u.companyId = :companyId and u.role = com.workmark.auth.entity.UserRole.COMPANY_ADMIN order by u.createdAt, u.id")
+    List<UserAccount> findCompanyAdminsForUpdate(@Param("companyId") UUID companyId);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select u from UserAccount u where u.companyId = :companyId and u.employeeId = :employeeId")
     List<UserAccount> findAllForUpdateByCompanyIdAndEmployeeId(@Param("companyId") UUID companyId,

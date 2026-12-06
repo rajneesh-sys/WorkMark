@@ -23,16 +23,21 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(OutputCaptureExtension.class)
 class SmtpAccountTokenDeliveryTest {
+    private FrontendLinks links() {
+        return new FrontendLinks("https://workmark.example.com",
+                new org.springframework.mock.env.MockEnvironment().withProperty("spring.profiles.active", "prod"));
+    }
+
     @Test
     void refusesToStartWithoutRequiredStartTlsAndHostnameVerification() {
         JavaMailSender sender = mock(JavaMailSender.class);
 
         assertThrows(IllegalStateException.class, () -> new SmtpAccountTokenDelivery(
-                sender, "no-reply@example.com", "smtp.example.com", false, true, true));
+                sender, "no-reply@example.com", "smtp.example.com", false, true, true, links()));
         assertThrows(IllegalStateException.class, () -> new SmtpAccountTokenDelivery(
-                sender, "no-reply@example.com", "smtp.example.com", true, false, true));
+                sender, "no-reply@example.com", "smtp.example.com", true, false, true, links()));
         assertThrows(IllegalStateException.class, () -> new SmtpAccountTokenDelivery(
-                sender, "no-reply@example.com", "smtp.example.com", true, true, false));
+                sender, "no-reply@example.com", "smtp.example.com", true, true, false, links()));
     }
 
     @Test
@@ -41,7 +46,7 @@ class SmtpAccountTokenDeliveryTest {
         MimeMessage message = new MimeMessage(Session.getInstance(new Properties()));
         when(sender.createMimeMessage()).thenReturn(message);
         SmtpAccountTokenDelivery delivery = new SmtpAccountTokenDelivery(
-                sender, "no-reply@example.com", "smtp.example.com", true, true, true);
+                sender, "no-reply@example.com", "smtp.example.com", true, true, true, links());
 
         delivery.deliver("person@example.com", "Example Person", "one-time-secret",
                 Instant.parse("2026-11-24T12:00:00Z"), AccountTokenDelivery.Purpose.PASSWORD_SETUP,
@@ -49,7 +54,8 @@ class SmtpAccountTokenDeliveryTest {
 
         verify(sender).send(message);
         assertEquals("<stable-outbox-id@workmark>", message.getHeader("Message-ID", null));
-        assertTrue(message.getContent().toString().contains("one-time-secret"));
+        assertTrue(containsText(message.getContent(),
+                "https://workmark.example.com/activate?token=one-time-secret"));
     }
 
     @Test
@@ -60,7 +66,7 @@ class SmtpAccountTokenDeliveryTest {
         doThrow(new MailSendException("credential-secret activation-secret reset-secret"))
                 .when(sender).send(message);
         SmtpAccountTokenDelivery delivery = new SmtpAccountTokenDelivery(
-                sender, "no-reply@example.com", "smtp.example.com", true, true, true);
+                sender, "no-reply@example.com", "smtp.example.com", true, true, true, links());
 
         assertThrows(MailSendException.class, () -> delivery.deliver(
                 "person@example.com", "Example Person", "activation-secret", Instant.now(),
@@ -72,5 +78,41 @@ class SmtpAccountTokenDeliveryTest {
         assertFalse(output.getAll().contains("credential-secret"));
         assertFalse(output.getAll().contains("activation-secret"));
         assertFalse(output.getAll().contains("reset-secret"));
+    }
+
+    @Test
+    void frontendUrlRequiresHttpsExceptDevelopmentLoopback() {
+        var production = new org.springframework.mock.env.MockEnvironment();
+        production.setActiveProfiles("prod");
+        var development = new org.springframework.mock.env.MockEnvironment();
+        development.setActiveProfiles("dev");
+        assertThrows(IllegalStateException.class, () -> new FrontendLinks("http://localhost:5173", production));
+        assertThrows(IllegalStateException.class, () -> new FrontendLinks("http://example.com", development));
+        var local = new FrontendLinks("http://localhost:5173", development);
+        assertEquals("http://localhost:5173/reset-password?token=placeholder",
+                local.tokenUrl(AccountTokenDelivery.Purpose.PASSWORD_RESET, "placeholder"));
+    }
+
+    @Test
+    void sendsPasswordResetFrontendLink() throws Exception {
+        JavaMailSender sender = mock(JavaMailSender.class);
+        MimeMessage message = new MimeMessage(Session.getInstance(new Properties()));
+        when(sender.createMimeMessage()).thenReturn(message);
+        SmtpAccountTokenDelivery delivery = new SmtpAccountTokenDelivery(
+                sender, "no-reply@example.com", "smtp.example.com", true, true, true, links());
+        delivery.deliver("person@example.com", null, "reset-placeholder",
+                Instant.parse("2026-11-24T12:00:00Z"), AccountTokenDelivery.Purpose.PASSWORD_RESET);
+        assertTrue(containsText(message.getContent(),
+                "https://workmark.example.com/reset-password?token=reset-placeholder"));
+    }
+
+    private boolean containsText(Object content, String expected) throws Exception {
+        if (content instanceof String text) return text.contains(expected);
+        if (content instanceof jakarta.mail.Multipart multipart) {
+            for (int i = 0; i < multipart.getCount(); i++) {
+                if (containsText(multipart.getBodyPart(i).getContent(), expected)) return true;
+            }
+        }
+        return false;
     }
 }
