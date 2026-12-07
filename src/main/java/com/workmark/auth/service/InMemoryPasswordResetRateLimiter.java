@@ -26,6 +26,57 @@ public class InMemoryPasswordResetRateLimiter implements PasswordResetRateLimite
     }
 
     @Override
+    public synchronized boolean tryAcquire(String remoteAddress, String email) {
+        if (!isAllowed(remoteAddress, email)) return false;
+        recordRequest(remoteAddress, email);
+        return true;
+    }
+
+    @Override
+    public synchronized boolean tryAcquireConfirmation(String remoteAddress) {
+        Instant now = clock.instant();
+        if (!now.isBefore(nextCleanup)) {
+            removeExpired(now);
+            nextCleanup = now.plus(java.time.Duration.ofMinutes(1));
+        }
+        String key = fingerprint("reset-confirm-ip:" + (remoteAddress == null ? "unknown" : remoteAddress));
+        if ((!buckets.containsKey(key) && buckets.size() >= properties.getResetMaxTrackedKeys())
+                || blocked(key, now)) return false;
+        record(key, properties.getResetIpMaxFailures(), now);
+        return true;
+    }
+
+    @Override
+    public synchronized boolean tryAcquireRequestIp(String remoteAddress) {
+        cleanupExpired();
+        Instant now = clock.instant();
+        String key = ipKey(remoteAddress);
+        if ((!buckets.containsKey(key) && buckets.size() >= properties.getResetMaxTrackedKeys())
+                || blocked(key, now)) return false;
+        record(key, properties.getResetIpMaxFailures(), now);
+        return true;
+    }
+
+    @Override
+    public synchronized boolean tryAcquireAccount(String email) {
+        Instant now = clock.instant();
+        String key = accountKey(email);
+        if ((!buckets.containsKey(key) && buckets.size() >= properties.getResetMaxTrackedKeys())
+                || blocked(key, now)) return false;
+        record(key, properties.getResetMaxFailures(), now);
+        return true;
+    }
+
+    @Override
+    public synchronized void cleanupExpired() {
+        Instant now = clock.instant();
+        if (!now.isBefore(nextCleanup)) {
+            removeExpired(now);
+            nextCleanup = now.plus(java.time.Duration.ofMinutes(1));
+        }
+    }
+
+    @Override
     public synchronized boolean isAllowed(String remoteAddress, String email) {
         Instant now = clock.instant();
         if (!now.isBefore(nextCleanup)) {

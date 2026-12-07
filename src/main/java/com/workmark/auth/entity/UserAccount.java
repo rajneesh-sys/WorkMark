@@ -47,6 +47,8 @@ public class UserAccount extends AuditedEntity {
     private boolean active;
     @Column(name = "token_version", nullable = false)
     private int tokenVersion;
+    @Column(name = "reset_security_generation", nullable = false, insertable = false, updatable = false)
+    private long resetSecurityGeneration;
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;
@@ -80,6 +82,7 @@ public class UserAccount extends AuditedEntity {
     public UserRole getRole() { return role; }
     public boolean isActive() { return active; }
     public int getTokenVersion() { return tokenVersion; }
+    public long getResetSecurityGeneration() { return resetSecurityGeneration; }
     public void invalidateTokens() { tokenVersion++; }
     public void reactivate() {
         active = true;

@@ -7,6 +7,7 @@ import com.workmark.auth.service.ClientIpResolver;
 import com.workmark.auth.service.CustomUserDetailsService;
 import com.workmark.auth.service.FrontendLinks;
 import com.workmark.auth.service.AccountTokenDelivery;
+import com.workmark.auth.service.PasswordResetRateLimiter;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -34,6 +35,7 @@ class ProductionCorsIntegrationTest {
     @Autowired FrontendLinks frontendLinks;
     @MockitoBean AuthService authService;
     @MockitoBean ClientIpResolver clientIpResolver;
+    @MockitoBean PasswordResetRateLimiter passwordResetRateLimiter;
     @MockitoBean CurrentTenant currentTenant;
     @MockitoBean CustomUserDetailsService userDetailsService;
     @MockitoBean JwtService jwtService;

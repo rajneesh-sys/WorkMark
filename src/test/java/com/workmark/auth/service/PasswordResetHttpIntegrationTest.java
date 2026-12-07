@@ -44,6 +44,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "app.auth.outbox.encryption-key=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
         "app.auth.activation-token-ttl=PT24H",
         "app.auth.password-reset-ttl=PT5M",
+        "app.auth.password-reset-requests.async-enabled=true",
+        "app.auth.login-rate-limit.reset-ip-max-failures=1000",
         "app.frontend.base-url=https://frontend.example.test",
         "app.cors.allowed-origins=https://frontend.example.test",
         "app.mail.from=noreply@example.test",
@@ -75,9 +77,11 @@ class PasswordResetHttpIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired PasswordEncoder encoder;
     @Autowired PostgresAccountTokenOutbox outbox;
+    @Autowired PasswordResetRequestQueue requestQueue;
     @Autowired Clock clock;
     @MockitoBean AccountTokenDelivery delivery;
     @MockitoBean AccountTokenOutboxWorker worker;
+    @MockitoBean PasswordResetRequestWorker requestWorker;
 
     private UUID companyId;
     private UUID userId;
@@ -86,6 +90,8 @@ class PasswordResetHttpIntegrationTest {
     @BeforeEach
     void setUp() {
         reset(delivery);
+        jdbc.update("DELETE FROM password_reset_request_queue");
+        jdbc.update("UPDATE password_reset_request_queue_state SET pending_count=0");
         jdbc.update("DELETE FROM account_token_outbox");
         jdbc.update("DELETE FROM password_reset_attempt_buckets");
         jdbc.update("DELETE FROM login_attempt_buckets");
@@ -179,6 +185,66 @@ class PasswordResetHttpIntegrationTest {
         assertEquals(first.get("message"), throttled.get("message"));
         assertEquals(first.get("data"), throttled.get("data"));
         assertNull(jdbc.queryForObject("SELECT password_reset_token_hash FROM user_accounts WHERE id=?",
+                String.class, userId));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM account_token_outbox", Integer.class));
+    }
+
+    @Test
+    void queuedRequestsCanBeDrained() {
+        requestQueue.enqueue(email);
+        assertNull(jdbc.queryForObject("SELECT password_reset_token_hash FROM user_accounts WHERE id=?",
+                String.class, userId));
+        assertEquals(1, requestQueue.processPendingBatch());
+        assertNotNull(jdbc.queryForObject("SELECT password_reset_token_hash FROM user_accounts WHERE id=?",
+                String.class, userId));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM account_token_outbox", Integer.class));
+    }
+
+    @Test
+    void ineligibleAccountsReceiveTheSameResponseWithoutQueuedMail() throws Exception {
+        JsonNode unknown = requestReset(UUID.randomUUID() + "@example.com");
+        jdbc.update("UPDATE user_accounts SET active=false WHERE id=?", userId);
+        JsonNode inactive = requestReset(email);
+        jdbc.update("UPDATE user_accounts SET active=true WHERE id=?", userId);
+        jdbc.update("UPDATE companies SET status='INACTIVE' WHERE id=?", companyId);
+        JsonNode suspended = requestReset(email);
+        jdbc.update("UPDATE companies SET status='ARCHIVED' WHERE id=?", companyId);
+        JsonNode archived = requestReset(email);
+
+        for (JsonNode response : List.of(inactive, suspended, archived)) {
+            assertEquals(unknown.get("message"), response.get("message"));
+            assertEquals(unknown.get("data"), response.get("data"));
+        }
+        assertNull(jdbc.queryForObject("SELECT password_reset_token_hash FROM user_accounts WHERE id=?",
+                String.class, userId));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM account_token_outbox", Integer.class));
+    }
+
+    @Test
+    void concurrentRequestsQueueOnlyOneResetToken() throws Exception {
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> {
+                ready.countDown();
+                assertTrue(start.await(10, TimeUnit.SECONDS));
+                return requestReset(email);
+            });
+            var second = executor.submit(() -> {
+                ready.countDown();
+                assertTrue(start.await(10, TimeUnit.SECONDS));
+                return requestReset(email);
+            });
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            start.countDown();
+            JsonNode firstResponse = first.get(30, TimeUnit.SECONDS);
+            JsonNode secondResponse = second.get(30, TimeUnit.SECONDS);
+            assertEquals(firstResponse.get("message"), secondResponse.get("message"));
+            assertEquals(firstResponse.get("data"), secondResponse.get("data"));
+        } finally {
+            start.countDown();
+        }
+        assertNotNull(jdbc.queryForObject("SELECT password_reset_token_hash FROM user_accounts WHERE id=?",
                 String.class, userId));
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM account_token_outbox", Integer.class));
     }
@@ -318,6 +384,7 @@ class PasswordResetHttpIntegrationTest {
         String response = mvc.perform(post(REQUEST).contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of("email", address))))
                 .andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString();
+        requestQueue.processPendingBatch();
         return json.readTree(response);
     }
 

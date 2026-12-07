@@ -61,6 +61,12 @@ public interface UserAccountRepository extends JpaRepository<UserAccount, UUID> 
         UUID getCompanyId();
     }
 
+    @Query("""
+            select u.id as id, u.companyId as companyId from UserAccount u
+            where lower(u.email) = lower(:email) and u.active = true
+            """)
+    Optional<ResetAccount> findResetAccountByEmail(@Param("email") String email);
+
     @Query("select u.id as id, u.companyId as companyId from UserAccount u where u.passwordResetTokenHash = :tokenHash")
     Optional<ResetAccount> findResetAccountByTokenHash(@Param("tokenHash") String tokenHash);
 

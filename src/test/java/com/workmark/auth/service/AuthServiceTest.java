@@ -162,6 +162,16 @@ class AuthServiceTest {
     }
 
     @Test
+    void stagingRejectsDisabledAsyncIntakeBeforeRateLimiting() {
+        var environment = new org.springframework.mock.env.MockEnvironment();
+        environment.setActiveProfiles("staging");
+        var error = assertThrows(com.workmark.common.exception.ApiException.class,
+                () -> service(environment).requestPasswordReset("known@example.com", "192.0.2.1"));
+        assertEquals(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, error.getStatus());
+        verifyNoInteractions(passwordResetRateLimiter, users);
+    }
+
+    @Test
     void activationStoresEncodedPasswordAndConsumesToken() {
         AuthService service = service();
         Instant now = Instant.parse("2026-11-22T12:00:00Z");
@@ -235,7 +245,7 @@ class AuthServiceTest {
         UserAccount account = new UserAccount(companyId, "Admin", "admin@example.com",
                 "old-hash", UserRole.COMPANY_ADMIN);
         Instant now = Instant.parse("2026-11-22T12:00:00Z");
-        when(passwordResetRateLimiter.isAllowed("192.0.2.10", "admin@example.com")).thenReturn(true);
+        when(passwordResetRateLimiter.tryAcquire("192.0.2.10", "admin@example.com")).thenReturn(true);
         allowResetFor(account);
         when(users.findForUpdateByEmailIgnoreCase("admin@example.com")).thenReturn(java.util.Optional.of(account));
         when(activationTokens.issue(java.time.Duration.ofMinutes(30))).thenReturn(
@@ -319,7 +329,7 @@ class AuthServiceTest {
         Instant now = Instant.parse("2026-11-22T12:00:00Z");
         UserAccount account = new UserAccount(companyId, "Admin", "admin@example.com",
                 "old-hash", UserRole.COMPANY_ADMIN);
-        when(passwordResetRateLimiter.isAllowed("192.0.2.10", "admin@example.com")).thenReturn(true);
+        when(passwordResetRateLimiter.tryAcquire("192.0.2.10", "admin@example.com")).thenReturn(true);
         allowResetFor(account);
         when(users.findForUpdateByEmailIgnoreCase("admin@example.com"))
                 .thenReturn(java.util.Optional.of(account));
@@ -343,7 +353,7 @@ class AuthServiceTest {
         UserAccount account = new UserAccount(UUID.randomUUID(), "Admin", "admin@example.com",
                 "password-hash", UserRole.COMPANY_ADMIN);
         Instant expiry = Instant.parse("2026-11-22T12:30:00Z");
-        when(passwordResetRateLimiter.isAllowed("192.0.2.20", "admin@example.com")).thenReturn(true);
+        when(passwordResetRateLimiter.tryAcquire("192.0.2.20", "admin@example.com")).thenReturn(true);
         allowResetFor(account);
         when(users.findForUpdateByEmailIgnoreCase("admin@example.com"))
                 .thenReturn(java.util.Optional.of(account));
@@ -360,7 +370,10 @@ class AuthServiceTest {
     }
 
     private void allowResetFor(UserAccount account) {
-        when(users.findByEmailIgnoreCase(account.getEmail())).thenReturn(java.util.Optional.of(account));
+        UserAccountRepository.ResetAccount candidate = mock(UserAccountRepository.ResetAccount.class);
+        when(candidate.getId()).thenReturn(account.getId());
+        when(candidate.getCompanyId()).thenReturn(account.getCompanyId());
+        when(users.findResetAccountByEmail(account.getEmail())).thenReturn(java.util.Optional.of(candidate));
         Company company = mock(Company.class);
         when(company.getStatus()).thenReturn(com.workmark.company.entity.CompanyStatus.ACTIVE);
         when(companies.findForUpdateById(account.getCompanyId())).thenReturn(java.util.Optional.of(company));
@@ -377,10 +390,19 @@ class AuthServiceTest {
     }
 
     private AuthService service() {
+        return service(new org.springframework.mock.env.MockEnvironment());
+    }
+
+    private AuthService service(org.springframework.core.env.Environment environment) {
+        var transactionManager = mock(org.springframework.transaction.PlatformTransactionManager.class);
+        lenient().when(transactionManager.getTransaction(any()))
+                .thenAnswer(invocation -> new org.springframework.transaction.support.SimpleTransactionStatus());
         return new AuthService(companies, users, passwordEncoder, authenticationManager, jwtService,
                 employees, activationTokens, tokenDelivery, tokenOutbox, loginRateLimiter,
                 passwordResetRateLimiter, new PasswordPolicy(),
                 Clock.fixed(Instant.parse("2026-11-22T12:00:00Z"), ZoneOffset.UTC),
+                transactionManager,
+                mock(PasswordResetRequestQueue.class), false, environment,
                 java.time.Duration.ofMinutes(30),
                 java.time.Duration.ofSeconds(60),
                 3600);
