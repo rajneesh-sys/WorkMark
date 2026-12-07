@@ -23,7 +23,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WebMvcTest(AuthController.class)
+@WebMvcTest(controllers = AuthController.class, properties = {
+        "WORKMARK_FRONTEND_BASE_URL=https://app.example.com",
+        "CORS_ALLOWED_ORIGINS=https://app.example.com"
+})
 @Import({SecurityConfiguration.class, JwtAuthenticationFilter.class, FrontendLinks.class})
 @ActiveProfiles("prod")
 class ProductionCorsIntegrationTest {
@@ -37,32 +40,32 @@ class ProductionCorsIntegrationTest {
     @MockitoBean UserAccountRepository users;
 
     @Test
-    void productionProfileSuppliesCanonicalEmailLinkOrigin() {
-        assertEquals("https://workmark.in/activate?token=example",
+    void productionProfileUsesConfiguredEmailLinkOrigin() {
+        assertEquals("https://app.example.com/activate?token=example",
                 frontendLinks.tokenUrl(AccountTokenDelivery.Purpose.PASSWORD_SETUP, "example"));
-        assertEquals("https://workmark.in/reset-password?token=example",
+        assertEquals("https://app.example.com/reset-password?token=example",
                 frontendLinks.tokenUrl(AccountTokenDelivery.Purpose.PASSWORD_RESET, "example"));
     }
 
     @Test
     void productionOriginPreflightAllowsBearerHeadersWithoutAuthenticating() throws Exception {
         mockMvc.perform(options("/api/v1/auth/me")
-                        .header(HttpHeaders.ORIGIN, "https://workmark.in")
+                        .header(HttpHeaders.ORIGIN, "https://app.example.com")
                         .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "GET")
                         .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "authorization,content-type"))
                 .andExpect(status().isOk())
-                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, "https://workmark.in"))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, "https://app.example.com"))
                 .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_HEADERS, containsString("authorization")))
                 .andExpect(header().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS));
 
-        mockMvc.perform(get("/api/v1/auth/me").header(HttpHeaders.ORIGIN, "https://workmark.in"))
+        mockMvc.perform(get("/api/v1/auth/me").header(HttpHeaders.ORIGIN, "https://app.example.com"))
                 .andExpect(status().isUnauthorized())
-                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, "https://workmark.in"));
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, "https://app.example.com"));
     }
 
     @Test
     void unlistedAndLocalOriginsAreRejected() throws Exception {
-        for (String origin : new String[]{"https://www.workmark.in", "https://evil.example",
+        for (String origin : new String[]{"https://other.example.com", "https://evil.example",
                 "http://localhost:5173"}) {
             mockMvc.perform(options("/api/v1/auth/me")
                             .header(HttpHeaders.ORIGIN, origin)

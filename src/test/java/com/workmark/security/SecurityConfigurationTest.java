@@ -40,15 +40,42 @@ class SecurityConfigurationTest {
     void productionRejectsLoopbackAndInvalidOrigins() {
         var production = new MockEnvironment().withProperty("spring.profiles.active", "prod");
         for (String origin : java.util.List.of("http://localhost:5173", "https://localhost",
-                "https://localhost.", "https://127.0.0.1", "https://[::1]",
-                "https://[0:0:0:0:0:0:0:1]", "https://*.workmark.in",
-                "https://workmark.in/path", "http://workmark.in")) {
+                "https://a.localhost.", "https://127.0.0.2", "https://[::1]",
+                "https://[0:0:0:0:0:0:0:1]", "https://[::ffff:127.0.0.1]",
+                "https://[::ffff:7f00:1]", "https://2130706433", "https://0x7f000001",
+                "https://*.example.com", "https://app.example.com/path",
+                "https://user@app.example.com", "https://app.example.com?query=x",
+                "https://app.example.com#fragment", "https://app.example.com:",
+                "https://app.example.com:65536", "http://app.example.com")) {
             assertThrows(IllegalStateException.class, () -> configuration.corsConfigurationSource(origin, production));
         }
-        var source = configuration.corsConfigurationSource("https://workmark.in,https://www.workmark.in", production);
+        var source = configuration.corsConfigurationSource(
+                "https://app.example.com,https://admin.example.com,https://[2001:db8::1],https://192.0.2.1",
+                production);
         var cors = source.getCorsConfiguration(
                 new org.springframework.mock.web.MockHttpServletRequest("GET", "/api/v1/employees"));
-        assertEquals("https://www.workmark.in", cors.checkOrigin("https://www.workmark.in"));
-        assertNull(cors.checkOrigin("https://other.workmark.in"));
+        assertEquals("https://admin.example.com", cors.checkOrigin("https://admin.example.com"));
+        assertNull(cors.checkOrigin("https://other.example.com"));
+    }
+
+    @Test
+    void malformedOriginDoesNotLeakItsValueInTheException() {
+        var production = new MockEnvironment().withProperty("spring.profiles.active", "prod");
+        var exception = assertThrows(IllegalStateException.class,
+                () -> configuration.corsConfigurationSource("https://user:secret@[invalid", production));
+        assertFalse(exception.getMessage().contains("secret"));
+        assertNull(exception.getCause());
+    }
+
+    @Test
+    void productionAndStagingRequireOrigins() {
+        for (String profile : java.util.List.of("prod", "staging")) {
+            var environment = new MockEnvironment().withProperty("spring.profiles.active", profile);
+            for (String value : java.util.List.of("", "  ", ", ,")) {
+                var exception = assertThrows(IllegalStateException.class,
+                        () -> configuration.corsConfigurationSource(value, environment));
+                assertTrue(exception.getMessage().contains("CORS_ALLOWED_ORIGINS"));
+            }
+        }
     }
 }

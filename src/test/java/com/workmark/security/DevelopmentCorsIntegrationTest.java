@@ -5,6 +5,8 @@ import com.workmark.auth.repository.UserAccountRepository;
 import com.workmark.auth.service.AuthService;
 import com.workmark.auth.service.ClientIpResolver;
 import com.workmark.auth.service.CustomUserDetailsService;
+import com.workmark.auth.service.AccountTokenDelivery;
+import com.workmark.auth.service.FrontendLinks;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -15,14 +17,16 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(AuthController.class)
-@Import({SecurityConfiguration.class, JwtAuthenticationFilter.class})
+@Import({SecurityConfiguration.class, JwtAuthenticationFilter.class, FrontendLinks.class})
 @ActiveProfiles("dev")
 class DevelopmentCorsIntegrationTest {
     @Autowired MockMvc mockMvc;
+    @Autowired FrontendLinks frontendLinks;
     @MockitoBean AuthService authService;
     @MockitoBean ClientIpResolver clientIpResolver;
     @MockitoBean CurrentTenant currentTenant;
@@ -32,6 +36,8 @@ class DevelopmentCorsIntegrationTest {
 
     @Test
     void defaultLocalOriginCanPreflightBearerRequests() throws Exception {
+        assertEquals("http://localhost:5173/activate?token=example",
+                frontendLinks.tokenUrl(AccountTokenDelivery.Purpose.PASSWORD_SETUP, "example"));
         mockMvc.perform(options("/api/v1/auth/me")
                         .header(HttpHeaders.ORIGIN, "http://localhost:5173")
                         .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "GET")

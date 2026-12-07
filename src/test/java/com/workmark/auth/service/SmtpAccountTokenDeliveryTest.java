@@ -14,6 +14,7 @@ import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -24,7 +25,7 @@ import static org.mockito.Mockito.when;
 @ExtendWith(OutputCaptureExtension.class)
 class SmtpAccountTokenDeliveryTest {
     private FrontendLinks links() {
-        return new FrontendLinks("https://workmark.in",
+        return new FrontendLinks("https://app.example.com",
                 new org.springframework.mock.env.MockEnvironment().withProperty("spring.profiles.active", "prod"));
     }
 
@@ -55,7 +56,7 @@ class SmtpAccountTokenDeliveryTest {
         verify(sender).send(message);
         assertEquals("<stable-outbox-id@workmark>", message.getHeader("Message-ID", null));
         assertTrue(containsText(message.getContent(),
-                "https://workmark.in/activate?token=one-time-secret"));
+                "https://app.example.com/activate?token=one-time-secret"));
     }
 
     @Test
@@ -86,11 +87,25 @@ class SmtpAccountTokenDeliveryTest {
         production.setActiveProfiles("prod");
         var development = new org.springframework.mock.env.MockEnvironment();
         development.setActiveProfiles("dev");
+        var stagingEnvironment = new org.springframework.mock.env.MockEnvironment();
+        stagingEnvironment.setActiveProfiles("staging");
+        for (var environment : java.util.List.of(production, stagingEnvironment)) {
+            var exception = assertThrows(IllegalStateException.class, () -> new FrontendLinks(" ", environment));
+            assertTrue(exception.getMessage().contains("WORKMARK_FRONTEND_BASE_URL"));
+        }
+        var invalid = assertThrows(IllegalStateException.class,
+                () -> new FrontendLinks("https://user:secret@[invalid", production));
+        assertFalse(invalid.getMessage().contains("secret"));
+        assertNull(invalid.getCause());
         assertThrows(IllegalStateException.class, () -> new FrontendLinks("http://localhost:5173", production));
         assertThrows(IllegalStateException.class, () -> new FrontendLinks("http://example.com", development));
         var local = new FrontendLinks("http://localhost:5173", development);
         assertEquals("http://localhost:5173/reset-password?token=placeholder",
                 local.tokenUrl(AccountTokenDelivery.Purpose.PASSWORD_RESET, "placeholder"));
+        development.setProperty("app.frontend.local-default-url", "http://localhost:5173");
+        var localWithBlankSetting = new FrontendLinks(" ", development);
+        assertEquals("http://localhost:5173/activate?token=placeholder",
+                localWithBlankSetting.tokenUrl(AccountTokenDelivery.Purpose.PASSWORD_SETUP, "placeholder"));
         var staging = new FrontendLinks("https://staging.example.com/", production);
         assertEquals("https://staging.example.com/activate?token=encoded%2Btoken",
                 staging.tokenUrl(AccountTokenDelivery.Purpose.PASSWORD_SETUP, "encoded+token"));
@@ -106,7 +121,7 @@ class SmtpAccountTokenDeliveryTest {
         delivery.deliver("person@example.com", null, "reset-placeholder",
                 Instant.parse("2026-11-24T12:00:00Z"), AccountTokenDelivery.Purpose.PASSWORD_RESET);
         assertTrue(containsText(message.getContent(),
-                "https://workmark.in/reset-password?token=reset-placeholder"));
+                "https://app.example.com/reset-password?token=reset-placeholder"));
     }
 
     private boolean containsText(Object content, String expected) throws Exception {
