@@ -45,10 +45,24 @@ jobs:
           echo "DOCKER_HOST=$DOCKER_HOST" >> "$GITHUB_ENV"
           docker --host "$DOCKER_HOST" version
       - name: Build and run all unit and integration tests
+        shell: bash
         env:
           # Testcontainers 1.21.3 otherwise defaults to API 1.32, rejected by Docker 29.
           JAVA_TOOL_OPTIONS: -Dapi.version=1.44
-        run: ./gradlew clean test build --no-daemon
+        run: |
+          set -o pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          for attempt in 1 2 3; do
+            if ./gradlew clean test build --no-daemon 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if [[ "$attempt" -eq 3 ]] || ! grep -q 'Received status code 429' "$log"; then
+              exit 1
+            fi
+            echo "Maven repository rate limited the build; retrying attempt $((attempt + 1)) after $((attempt * 30)) seconds."
+            sleep "$((attempt * 30))"
+          done
       - name: Report Testcontainers diagnostics
         if: failure()
         shell: bash
@@ -168,3 +182,44 @@ jobs:
           context: .
           push: true
           tags: ${{ steps.image.outputs.tags }}
+
+  deploy-azure:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ENABLE_AZURE_DEPLOY == 'true'
+    needs: [build-test, dependency-scan]
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: workmark-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Reject stale commits
+        shell: bash
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if [[ "$(git rev-parse refs/remotes/origin/main)" != "$GITHUB_SHA" ]]; then
+            echo "::error::The tested commit is no longer the main branch tip."
+            exit 1
+          fi
+      - name: Azure Login
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.WORKMARKAPP_AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.WORKMARKAPP_AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.WORKMARKAPP_AZURE_SUBSCRIPTION_ID }}
+      - name: Build and deploy tested commit
+        uses: azure/container-apps-deploy-action@v2
+        with:
+          appSourcePath: ${{ github.workspace }}
+          dockerfilePath: Dockerfile
+          registryUrl: workmarkcontainregistry.azurecr.io
+          registryUsername: ${{ secrets.WORKMARKAPP_REGISTRY_USERNAME }}
+          registryPassword: ${{ secrets.WORKMARKAPP_REGISTRY_PASSWORD }}
+          containerAppName: workmark-app
+          resourceGroup: workmark-rg
+          imageToBuild: workmarkcontainregistry.azurecr.io/workmark-app:${{ github.sha }}

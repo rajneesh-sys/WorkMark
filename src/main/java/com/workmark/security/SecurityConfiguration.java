@@ -26,8 +26,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
 
-import java.math.BigInteger;
+import java.net.InetAddress;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.util.Arrays;
 import java.util.List;
 
@@ -104,34 +105,15 @@ public class SecurityConfiguration {
             return true;
         }
         if (normalized.startsWith("[")) {
-            String address = normalized.substring(1, normalized.length() - 1);
-            if (address.contains("%")) {
+            if (normalized.contains("%")) {
                 throw new IllegalStateException("IPv6 zone identifiers are not allowed in CORS origins");
             }
-            int lastColon = address.lastIndexOf(':');
-            String tail = address.substring(lastColon + 1);
-            if (tail.contains(".")) {
-                String[] octets = tail.split("\\.");
-                int high = Integer.parseInt(octets[0]) * 256 + Integer.parseInt(octets[1]);
-                int low = Integer.parseInt(octets[2]) * 256 + Integer.parseInt(octets[3]);
-                address = address.substring(0, lastColon + 1)
-                        + Integer.toHexString(high) + ":" + Integer.toHexString(low);
+            try {
+                // URI has already validated this as an IPv6 literal; no DNS lookup is performed.
+                return InetAddress.getByName(normalized).isLoopbackAddress();
+            } catch (UnknownHostException exception) {
+                throw new IllegalStateException("Invalid IPv6 address in CORS origin");
             }
-            String[] halves = address.split("::", -1);
-            String[] left = halves[0].isEmpty() ? new String[0] : halves[0].split(":");
-            String[] right = halves.length == 1 || halves[1].isEmpty()
-                    ? new String[0] : halves[1].split(":");
-            BigInteger numeric = BigInteger.ZERO;
-            for (String group : left) {
-                numeric = numeric.shiftLeft(16).or(new BigInteger(group, 16));
-            }
-            numeric = numeric.shiftLeft(16 * (8 - left.length - right.length));
-            for (String group : right) {
-                numeric = numeric.shiftLeft(16).or(new BigInteger(group, 16));
-            }
-            return numeric.equals(BigInteger.ONE)
-                    || (numeric.shiftRight(32).equals(BigInteger.valueOf(0xffff))
-                        && numeric.shiftRight(24).and(BigInteger.valueOf(0xff)).intValue() == 127);
         }
         if (normalized.matches("(?:0x[0-9a-f]+|[0-9]+)(?:\\.(?:0x[0-9a-f]+|[0-9]+))*")) {
             String[] octets = normalized.split("\\.");

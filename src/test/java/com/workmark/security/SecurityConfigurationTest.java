@@ -43,6 +43,7 @@ class SecurityConfigurationTest {
                 "https://a.localhost.", "https://127.0.0.2", "https://[::1]",
                 "https://[0:0:0:0:0:0:0:1]", "https://[::ffff:127.0.0.1]",
                 "https://[::ffff:7f00:1]", "https://2130706433", "https://0x7f000001",
+                "https://[fe80::1%25eth0]",
                 "https://*.example.com", "https://app.example.com/path",
                 "https://user@app.example.com", "https://app.example.com?query=x",
                 "https://app.example.com#fragment", "https://app.example.com:",
@@ -50,7 +51,8 @@ class SecurityConfigurationTest {
             assertThrows(IllegalStateException.class, () -> configuration.corsConfigurationSource(origin, production));
         }
         var source = configuration.corsConfigurationSource(
-                "https://app.example.com,https://admin.example.com,https://[2001:db8::1],https://192.0.2.1",
+                "https://app.example.com,https://admin.example.com,https://[2001:db8::1],"
+                        + "https://[::ffff:192.0.2.1],https://192.0.2.1",
                 production);
         var cors = source.getCorsConfiguration(
                 new org.springframework.mock.web.MockHttpServletRequest("GET", "/api/v1/employees"));
