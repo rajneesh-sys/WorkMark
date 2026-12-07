@@ -83,3 +83,11 @@ app:
       name: ${SUPER_ADMIN_NAME:}
       email: ${SUPER_ADMIN_EMAIL:}
       password: ${SUPER_ADMIN_PASSWORD:}
+---
+spring:
+  config:
+    activate:
+      on-profile: "dev | test"
+app:
+  frontend:
+    local-default-url: http://localhost:5173

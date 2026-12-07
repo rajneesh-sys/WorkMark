@@ -23,7 +23,12 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.header.writers.StaticHeadersWriter;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 
+import java.net.InetAddress;
+import java.net.URI;
+import java.net.UnknownHostException;
 import java.util.Arrays;
 import java.util.List;
 
@@ -51,13 +56,34 @@ public class SecurityConfiguration {
 
     @Bean
     CorsConfigurationSource corsConfigurationSource(
-            @Value("${app.cors.allowed-origins:}") String configuredOrigins) {
+            @Value("${app.cors.allowed-origins:}") String configuredOrigins, Environment environment) {
         List<String> origins = Arrays.stream(configuredOrigins.split(","))
                 .map(String::trim)
                 .filter(origin -> !origin.isEmpty())
                 .toList();
         if (origins.contains("*")) {
             throw new IllegalStateException("CORS origins must be explicit; wildcard origins are not supported");
+        }
+        if (environment.acceptsProfiles(Profiles.of("prod", "staging"))) {
+            if (origins.isEmpty()) {
+                throw new IllegalStateException("CORS_ALLOWED_ORIGINS is required in production and staging");
+            }
+            for (String origin : origins) {
+                URI uri;
+                try {
+                    uri = URI.create(origin);
+                } catch (IllegalArgumentException exception) {
+                    throw new IllegalStateException("CORS origins must be valid HTTPS origins");
+                }
+                String host = uri.getHost();
+                if (!"https".equalsIgnoreCase(uri.getScheme()) || host == null
+                        || isLoopbackHost(host)
+                        || uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null
+                        || !uri.getRawPath().isEmpty() || uri.getRawAuthority().endsWith(":")
+                        || uri.getPort() > 65535 || origin.contains("*")) {
+                    throw new IllegalStateException("Production CORS origins must be explicit non-loopback HTTPS origins");
+                }
+            }
         }
         CorsConfiguration configuration = new CorsConfiguration();
         configuration.setAllowedOrigins(origins);
@@ -68,6 +94,36 @@ public class SecurityConfiguration {
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", configuration);
         return source;
+    }
+
+    private boolean isLoopbackHost(String host) {
+        String normalized = host.toLowerCase(java.util.Locale.ROOT);
+        if (normalized.endsWith(".")) {
+            normalized = normalized.substring(0, normalized.length() - 1);
+        }
+        if (normalized.equals("localhost") || normalized.endsWith(".localhost")) {
+            return true;
+        }
+        if (normalized.startsWith("[")) {
+            if (normalized.contains("%")) {
+                throw new IllegalStateException("IPv6 zone identifiers are not allowed in CORS origins");
+            }
+            try {
+                // URI has already validated this as an IPv6 literal; no DNS lookup is performed.
+                return InetAddress.getByName(normalized).isLoopbackAddress();
+            } catch (UnknownHostException exception) {
+                throw new IllegalStateException("Invalid IPv6 address in CORS origin");
+            }
+        }
+        if (normalized.matches("(?:0x[0-9a-f]+|[0-9]+)(?:\\.(?:0x[0-9a-f]+|[0-9]+))*")) {
+            String[] octets = normalized.split("\\.");
+            if (!normalized.matches("[0-9.]+") || octets.length != 4 || Arrays.stream(octets)
+                    .anyMatch(octet -> octet.length() > 1 && octet.startsWith("0"))) {
+                throw new IllegalStateException("CORS IP origins must use canonical IPv4 notation");
+            }
+            return octets[0].equals("127");
+        }
+        return false;
     }
 
     @Bean

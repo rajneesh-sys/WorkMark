@@ -14,12 +14,16 @@ public class FrontendLinks {
     public FrontendLinks(@Value("${app.frontend.base-url:}") String configured, Environment environment) {
         boolean localProfile = environment.acceptsProfiles(Profiles.of("dev", "test"))
                 && !environment.acceptsProfiles(Profiles.of("prod", "staging"));
-        String value = configured.isBlank() && localProfile ? "http://localhost:5173" : configured;
+        String value = configured.isBlank() && localProfile
+                ? environment.getProperty("app.frontend.local-default-url", "") : configured;
+        if (value.isBlank()) {
+            throw new IllegalStateException("WORKMARK_FRONTEND_BASE_URL is required");
+        }
         URI uri;
         try {
             uri = URI.create(value);
         } catch (IllegalArgumentException exception) {
-            throw new IllegalStateException("Invalid WORKMARK_FRONTEND_BASE_URL", exception);
+            throw new IllegalStateException("Invalid WORKMARK_FRONTEND_BASE_URL");
         }
         String host = uri.getHost();
         boolean loopback = "localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host)
