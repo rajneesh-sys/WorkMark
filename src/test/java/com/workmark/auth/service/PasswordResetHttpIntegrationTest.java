@@ -22,6 +22,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -74,6 +75,7 @@ class PasswordResetHttpIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired PasswordEncoder encoder;
     @Autowired PostgresAccountTokenOutbox outbox;
+    @Autowired Clock clock;
     @MockitoBean AccountTokenDelivery delivery;
     @MockitoBean AccountTokenOutboxWorker worker;
 
@@ -137,6 +139,7 @@ class PasswordResetHttpIntegrationTest {
     @Test
     void requestIsGenericAndEnqueuesEncryptedTokenWithConfiguredLifetime() throws Exception {
         JsonNode existing = requestReset(email);
+        Instant responseTime = clock.instant();
         JsonNode unknown = requestReset(UUID.randomUUID() + "@example.com");
         assertEquals(existing.get("message"), unknown.get("message"));
         assertEquals(existing.get("data"), unknown.get("data"));
@@ -149,7 +152,12 @@ class PasswordResetHttpIntegrationTest {
                 Timestamp.class, userId).toInstant();
         Instant requested = jdbc.queryForObject("SELECT password_reset_requested_at FROM user_accounts WHERE id=?",
                 Timestamp.class, userId).toInstant();
-        assertEquals(Duration.ofMinutes(5), Duration.between(requested, expiry));
+        Duration ttl = Duration.ofMinutes(5);
+        // PostgreSQL timestamps are rounded to microseconds.
+        assertFalse(expiry.isBefore(requested.plus(ttl).minusNanos(1_000)),
+                "Reset token expires before the configured lifetime");
+        assertFalse(expiry.isAfter(responseTime.plus(ttl).plusNanos(1_000)),
+                "Reset token expires after the configured lifetime");
         byte[] ciphertext = jdbc.queryForObject("SELECT payload_ciphertext FROM account_token_outbox",
                 byte[].class);
         String token = deliverToken(email);
