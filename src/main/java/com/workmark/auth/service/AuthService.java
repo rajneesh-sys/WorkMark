@@ -254,7 +254,7 @@ public class AuthService {
         String displayName = linkedEmployee != null
                 ? linkedEmployee.getFirstName() + " " + linkedEmployee.getLastName()
                 : request.displayName();
-        ActivationTokenService.IssuedToken token = activationTokens.issue(passwordResetTtl);
+        ActivationTokenService.IssuedToken token = activationTokens.issue();
         UserAccount account = new UserAccount(companyId, displayName, email, null, request.role());
         account.setEmployeeId(employeeId);
         account.requireActivation(token.hash(), token.expiresAt());
@@ -311,7 +311,7 @@ public class AuthService {
                 && now.isBefore(user.getPasswordResetExpiresAt())) {
             return new PasswordResetRequestResponse(null);
         }
-        ActivationTokenService.IssuedToken token = activationTokens.issue();
+        ActivationTokenService.IssuedToken token = activationTokens.issue(passwordResetTtl);
         user.requirePasswordReset(token.hash(), token.expiresAt(), now);
         String exposedToken = deliverOrEnqueue(user, token, AccountTokenDelivery.Purpose.PASSWORD_RESET);
         return new PasswordResetRequestResponse(exposedToken);
@@ -321,8 +321,18 @@ public class AuthService {
     public void resetPassword(PasswordResetConfirmation request) {
         passwordPolicy.validate(request.newPassword());
         String tokenHash = activationTokens.hash(request.token());
+        UserAccountRepository.ResetAccount candidate = users.findResetAccountByTokenHash(tokenHash)
+                .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "Password reset token is invalid or expired"));
+        if (candidate.getCompanyId() != null && companies.findForUpdateById(candidate.getCompanyId())
+                .map(company -> company.getStatus() != CompanyStatus.ACTIVE).orElse(true)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Password reset token is invalid or expired");
+        }
         UserAccount user = users.findForPasswordResetByTokenHash(tokenHash)
-                .filter(account -> account.getPasswordResetExpiresAt().isAfter(clock.instant()))
+                .filter(UserAccount::isActive)
+                .filter(account -> candidate.getId().equals(account.getId()))
+                .filter(account -> java.util.Objects.equals(candidate.getCompanyId(), account.getCompanyId()))
+                .filter(account -> account.getPasswordResetExpiresAt() != null
+                        && account.getPasswordResetExpiresAt().isAfter(clock.instant()))
                 .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "Password reset token is invalid or expired"));
         user.resetPassword(passwordEncoder.encode(request.newPassword()));
         passwordResetRateLimiter.recordSuccess(user.getEmail());

@@ -5,6 +5,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.crypto.Mac;
@@ -34,6 +35,7 @@ public class PostgresPasswordResetRateLimiter implements PasswordResetRateLimite
         properties.validate();
         this.jdbc = jdbc;
         this.transactions = new TransactionTemplate(transactionManager);
+        this.transactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.properties = properties;
         this.clock = clock;
         this.hmacKey = keyMaterial.getBytes(StandardCharsets.UTF_8);
@@ -41,7 +43,7 @@ public class PostgresPasswordResetRateLimiter implements PasswordResetRateLimite
 
     @Override
     public boolean isAllowed(String remoteAddress, String email) {
-        cleanupExpired();
+        transactions.executeWithoutResult(status -> cleanupExpired());
         Instant now = clock.instant();
         String[] keys = {keyHash("reset-ip:" + remoteAddress),
                 keyHash("reset-account:" + normalize(email))};

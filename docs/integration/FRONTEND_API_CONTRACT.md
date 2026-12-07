@@ -12,6 +12,8 @@ All responses use `{"success":true,"message":"...","data":...,"timestamp":"2026-
 | POST `/api/v1/auth/password-reset/request` | Public | `{"email":"admin@example.invalid"}` | `202`, generic message and normally `{}` data |
 | POST `/api/v1/auth/password-reset/confirm` | Public | `{"token":"<reset token>","newPassword":"<new password>"}` | `200`, null data |
 
+Reset tokens use `PASSWORD_RESET_TTL` (default `PT30M`), are single-use, and require an active account and company. A successful reset invalidates existing JWTs; a password change, account deactivation, and company suspension or archival revoke outstanding reset tokens.
+
 Token fields are nonblank and 40–64 characters. Password fields are nonblank, 12–72 Java characters, at most 72 UTF-8 bytes, and must pass the common/repetitive/sequential password policy. Email is nonblank, valid and at most 254 characters. Invalid bodies/tokens return `400`; employee activation can return `409`. Setup tokens are single-use, with default 24-hour expiry. Reset tokens are single-use, default 30-minute expiry, and invalidate previous JWTs.
 
 Reset requests return the same `202` for unknown/inactive accounts, cooldown, or throttling. The default cooldown is 60 seconds; per-account/IP request thresholds default to 3/10 per 5-minute window, with progressive blocks from 30 seconds up to 15 minutes. A valid existing reset token is not replaced. In prod/staging `developmentToken` is omitted; dev/test can return it. Requests for inactive/archived companies do not queue reset mail.

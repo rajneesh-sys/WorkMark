@@ -89,6 +89,7 @@ public class UserAccount extends AuditedEntity {
         if (active) {
             active = false;
             invalidateTokens();
+            resetPasswordToken();
         }
     }
     public void setEmployeeId(UUID employeeId) { this.employeeId = employeeId; }
@@ -114,6 +115,7 @@ public class UserAccount extends AuditedEntity {
     public void changePassword(String passwordHash) {
         this.passwordHash = passwordHash;
         invalidateTokens();
+        resetPasswordToken();
     }
     public void requirePasswordReset(String tokenHash, Instant expiresAt, Instant requestedAt) {
         passwordResetTokenHash = tokenHash;
@@ -122,9 +124,6 @@ public class UserAccount extends AuditedEntity {
     }
     public void resetPassword(String encodedPassword) {
         changePassword(encodedPassword);
-        passwordResetTokenHash = null;
-        passwordResetExpiresAt = null;
-        passwordResetRequestedAt = null;
     }
 
     public void resetPasswordToken() {

@@ -59,6 +59,20 @@ class PostgresPasswordResetRateLimiterIntegrationTest {
     }
 
     @Test
+    void requestCountsSurviveRollbackOfTheCallingTransaction() throws Exception {
+        PostgresPasswordResetRateLimiter limiter = limiter(configuredProperties());
+        TransactionTemplate outer = new TransactionTemplate(transactionManager);
+        outer.executeWithoutResult(status -> {
+            assertTrue(limiter.isAllowed("192.0.2.1", "rollback@example.com"));
+            limiter.recordRequest("192.0.2.1", "rollback@example.com");
+            status.setRollbackOnly();
+        });
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT failure_count FROM password_reset_attempt_buckets WHERE key_hash = ?",
+                Integer.class, hash("reset-account:rollback@example.com")));
+    }
+
+    @Test
     void concurrentRequestsForOneAccountDoNotLoseBucketUpdates() throws Exception {
         int workers = 16;
         LoginRateLimitProperties config = configuredProperties();
