@@ -99,8 +99,9 @@ public class PasswordResetRequestQueue {
             Instant now = clock.instant();
             jdbc.update("""
                     INSERT INTO password_reset_request_queue
-                        (id, payload_nonce, payload_ciphertext, status, next_attempt_at, expires_at, created_at, updated_at)
-                    VALUES (?, ?, ?, 'PENDING', ?, ?, ?, ?)
+                        (id, payload_nonce, payload_ciphertext, status, next_attempt_at, expires_at, created_at, updated_at,
+                         intake_snapshot)
+                    VALUES (?, ?, ?, 'PENDING', ?, ?, ?, ?, pg_current_snapshot())
                     """, UUID.randomUUID(), nonce, ciphertext, time(now), time(now.plus(expiry)), time(now), time(now));
         });
         meters.counter("workmark.password_reset_requests", "outcome", "accepted").increment();
@@ -152,17 +153,21 @@ public class PasswordResetRequestQueue {
             if (admitted == null) return true;
             Boolean processed = transactions.execute(status -> {
                 List<Payload> rows = jdbc.query("""
-                        SELECT payload_nonce, payload_ciphertext, expires_at, security_generation
+                        SELECT payload_nonce, payload_ciphertext, expires_at, security_generation, intake_snapshot
                         FROM password_reset_request_queue
                         WHERE id = ? AND status = 'PROCESSING' AND lease_token = ? FOR UPDATE
                         """, (rs, row) -> new Payload(rs.getBytes("payload_nonce"),
                         rs.getBytes("payload_ciphertext"), rs.getTimestamp("expires_at").toInstant(),
-                        rs.getLong("security_generation")), request.id, request.leaseToken);
+                        rs.getLong("security_generation"), rs.getString("intake_snapshot")), request.id, request.leaseToken);
                 if (rows.isEmpty()) return false;
                 Payload payload = rows.get(0);
                 if (admitted) {
                     String email = encryption.decrypt(payload.ciphertext, payload.nonce, String.class);
-                    auth.getObject().issuePasswordReset(email, payload.expiresAt, payload.securityGeneration);
+                    if (payload.intakeSnapshot == null) {
+                        throw new IllegalStateException("Password reset request has no intake snapshot");
+                    }
+                    auth.getObject().issuePasswordReset(email, payload.expiresAt, payload.securityGeneration,
+                            payload.intakeSnapshot);
                 }
                 finish(request.id, "COMPLETED", clock.instant());
                 return true;
@@ -303,5 +308,6 @@ public class PasswordResetRequestQueue {
     }
 
     private record Request(UUID id, int attempts, UUID leaseToken) {}
-    private record Payload(byte[] nonce, byte[] ciphertext, Instant expiresAt, long securityGeneration) {}
+    private record Payload(byte[] nonce, byte[] ciphertext, Instant expiresAt, long securityGeneration,
+                           String intakeSnapshot) {}
 }

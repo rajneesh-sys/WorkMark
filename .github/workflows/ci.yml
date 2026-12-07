@@ -82,6 +82,7 @@ jobs:
 
           suites = {
               "com.workmark.database.MigrationTenantIntegrityTest": 2,
+              "com.workmark.database.PasswordResetMigrationSafetyTest": 4,
               "com.workmark.auth.service.PostgresAccountTokenOutboxIntegrationTest": 5,
               "com.workmark.auth.service.PostgresPasswordResetRateLimiterIntegrationTest": 9,
               "com.workmark.auth.service.PasswordResetHttpIntegrationTest": 12,

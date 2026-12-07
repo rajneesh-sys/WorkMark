@@ -310,12 +310,12 @@ public class AuthService {
         if (!passwordResetRateLimiter.tryAcquire(remoteAddress, normalizedEmail)) {
             return new PasswordResetRequestResponse(null);
         }
-        return resetRequestTransactions.execute(status -> issuePasswordReset(normalizedEmail, null, null));
+        return resetRequestTransactions.execute(status -> issuePasswordReset(normalizedEmail, null, null, null));
     }
 
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public PasswordResetRequestResponse issuePasswordReset(String normalizedEmail, Instant requestExpiresAt,
-                                                            Long requestSecurityGeneration) {
+                                                            Long requestSecurityGeneration, String intakeSnapshot) {
         UserAccountRepository.ResetAccount candidate = users.findResetAccountByEmail(normalizedEmail).orElse(null);
         if (candidate == null) {
             return new PasswordResetRequestResponse(null);
@@ -330,7 +330,8 @@ public class AuthService {
         if (user == null || !candidate.getId().equals(user.getId())
                 || !java.util.Objects.equals(candidate.getCompanyId(), user.getCompanyId())
                 || (requestSecurityGeneration != null
-                    && user.getResetSecurityGeneration() > requestSecurityGeneration)) {
+                    && user.getResetSecurityGeneration() > requestSecurityGeneration)
+                || (intakeSnapshot != null && !users.wasResetSecurityChangeVisible(user.getId(), intakeSnapshot))) {
             return new PasswordResetRequestResponse(null);
         }
         Instant now = clock.instant();

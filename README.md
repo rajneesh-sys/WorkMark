@@ -53,6 +53,7 @@ The backend runs in Azure Container Apps; the frontend is a separate Azure Stati
 | Variable | Production value / action |
 |---|---|
 | `SPRING_PROFILES_ACTIVE` | `prod` (required; the application otherwise defaults to `dev`) |
+| `PASSWORD_RESET_ASYNC_ENABLED` | `false` during migration and validation; `true` only after the reset rollout gates are met |
 | `WORKMARK_FRONTEND_BASE_URL` | `https://workmark.in` (canonical activation and reset email origin) |
 | `CORS_ALLOWED_ORIGINS` | `https://workmark.in` (exact origin, no trailing slash) |
 | `SMTP_FROM` | `info@workmark.in`, only after the existing SMTP provider verifies/authorizes that sender |
@@ -73,9 +74,9 @@ Bind the frontend and API domains to their respective Azure services with valid 
 ### Deployment and rollback
 
 1. Record the current image digest, revision/traffic allocation and non-secret settings; securely retain references to current secrets. Verify DNS, certificates, frontend configuration, sender authorization and the staging release gates below. Configure the CI and production-environment protections described below before enabling Azure deployment. Do not put domain settings or secrets in image build arguments.
-2. Set the backend runtime variables above in Azure, preserving existing secret references, deploy the reviewed image, and route traffic only after readiness checks. For later domain or SMTP configuration changes, update the external settings and create/restart a revision; no Java changes or image rebuild are required. Update DNS, certificates and frontend CSP separately as appropriate. For Compose, set production HTTPS values explicitly before using the production overlay; `.env.example` is development-only.
+2. Before deploying a revision containing V17, follow [the reset migration and rollout procedure](docs/integration/PASSWORD_RESET_SECURITY_ACCEPTANCE.md#migration-and-azure-container-apps-rollout). Block both reset endpoints at every ingress, drain V16 requests, revoke potentially stale reset tokens as documented, and stop old workers before V17. The migration rejects active queue records; old workers must never process V17 jobs. Set runtime variables externally, preserve secret references, and deploy only the reviewed compatible image with intake disabled until validation.
 3. From an authorized test environment, verify HTTPS and redirects on both public hosts, CORS preflight for `Authorization` and `Content-Type` from the allowed origin, denial of unlisted origins, an authenticated API request, and no public Swagger. Verify actual activation and reset delivery, single use and expiry with an authorized mailbox, without logging tokens. Repeat browser flows against the separate frontend and validate its CSP, URL cleanup and log redaction.
-4. If checks fail, restore the previous image/revision, traffic allocation and prior environment configuration; retain the outbox key and other existing secrets. Recheck health, authentication, CORS and email links. If a database migration also requires rollback, use the backup/restore procedure below rather than rolling back the image alone.
+4. If checks fail, block both reset endpoints and follow the reset-specific rollback procedure in the acceptance report. An older image alone is not a safe rollback after V17. Retain the outbox key and other existing secrets; restore only an approved compatible image/database combination, accounting for lost writes.
 
 ## Staging deployment
 
@@ -98,6 +99,8 @@ Bind the frontend and API domains to their respective Azure services with valid 
 Before deploying, take an encrypted PostgreSQL backup and retain it with access controls and an independently tested recovery procedure. For example, with `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGSSLMODE=verify-full`, and `PGSSLROOTCERT` set securely, use `pg_dump -Fc -f workmark.backup` and securely transfer the backup. Supply database authentication through a protected password file or secret manager, not command-line arguments. Restore with `pg_restore --exit-on-error --no-owner -d <isolated-empty-database> workmark.backup` to a separately provisioned database with `btree_gist`, and validate the data, Flyway history, and application access.
 
 Rehearse the target image's migrations on a restored, sanitized production-like copy, including existing V11 data where applicable; check `flyway_schema_history` and representative tenant data. Plan a maintenance window, stop writers, take and verify a fresh backup, and define recovery owners and restore time objectives. Flyway forward migrations do not provide an automatic rollback: if rollback is required, restore the compatible database backup and previous image together, accounting for writes lost since the backup. Never change historical migration files or rehearse against the live target database.
+
+V17 request snapshots depend on PostgreSQL transaction history. Drain active reset requests before a logical backup; if a restore contains active requests, keep intake and workers stopped until an approved reconciliation plan is established. See the acceptance report's restore precautions.
 
 ### GitHub Actions and image publishing
 

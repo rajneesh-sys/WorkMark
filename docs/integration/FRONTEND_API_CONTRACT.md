@@ -1,6 +1,6 @@
 # WorkMark frontend API contract
 
-**Base Git revision:** `cfa337f0234c67a8a7819e1a905bc80bf833dcdc`; this contract describes uncommitted changes on top of that revision. See [openapi.yaml](./openapi.yaml) for request/response schemas and [BACKEND_IMPLEMENTATION_REPORT.md](./BACKEND_IMPLEMENTATION_REPORT.md) for deployment gates.
+The password-reset contract is present in PR head `e94e55b3925d6e95dfaf9bd12e06c61d4e143bac`. See [openapi.yaml](./openapi.yaml) for schemas and [the security acceptance report](./PASSWORD_RESET_SECURITY_ACCEPTANCE.md) for subsequent fixes, evidence and deployment gates.
 
 All responses use `{"success":true,"message":"...","data":...,"timestamp":"2026-12-06T00:00:00Z"}`. Errors use `success:false`, a message and either null `data` or a map of validation errors. The sample values below are placeholders, not actual credentials.
 

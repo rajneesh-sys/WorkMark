@@ -67,6 +67,13 @@ public interface UserAccountRepository extends JpaRepository<UserAccount, UUID> 
             """)
     Optional<ResetAccount> findResetAccountByEmail(@Param("email") String email);
 
+    @Query(value = """
+            select reset_security_xid is null
+                or pg_visible_in_snapshot(reset_security_xid, cast(:snapshot as pg_snapshot))
+            from user_accounts where id = :id
+            """, nativeQuery = true)
+    boolean wasResetSecurityChangeVisible(@Param("id") UUID id, @Param("snapshot") String snapshot);
+
     @Query("select u.id as id, u.companyId as companyId from UserAccount u where u.passwordResetTokenHash = :tokenHash")
     Optional<ResetAccount> findResetAccountByTokenHash(@Param("tokenHash") String tokenHash);
 

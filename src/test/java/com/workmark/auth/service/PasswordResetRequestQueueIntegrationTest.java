@@ -66,6 +66,7 @@ class PasswordResetRequestQueueIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
     @Autowired PasswordEncoder encoder;
+    @Autowired ActivationTokenService tokens;
     @Autowired PasswordResetRequestQueue queue;
     @Autowired PlatformTransactionManager transactionManager;
     @MockitoBean AccountTokenDelivery delivery;
@@ -280,7 +281,7 @@ class PasswordResetRequestQueueIntegrationTest {
     @Test
     void queuedRequestsAreRevokedByAccountAndTenantSecurityChanges() throws Exception {
         UUID companyId = jdbc.queryForObject("SELECT company_id FROM user_accounts WHERE id=?", UUID.class, userId);
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 5; i++) {
             assertEquals(202, request(email, "192.0.2." + (10 + i)));
             if (i == 0) {
                 jdbc.update("UPDATE user_accounts SET password_hash=? WHERE id=?", encoder.encode("ChangedPass!789"), userId);
@@ -291,14 +292,253 @@ class PasswordResetRequestQueueIntegrationTest {
                 jdbc.update("UPDATE companies SET status='INACTIVE' WHERE id=?", companyId);
                 jdbc.update("UPDATE user_accounts SET token_version=token_version+1 WHERE company_id=?", companyId);
                 jdbc.update("UPDATE companies SET status='ACTIVE' WHERE id=?", companyId);
-            } else {
+            } else if (i == 3) {
                 jdbc.update("UPDATE user_accounts SET token_version=token_version+1 WHERE id=?", userId);
+            } else {
+                new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                    jdbc.update("UPDATE companies SET status='ARCHIVED' WHERE id=?", companyId);
+                    jdbc.update("UPDATE user_accounts SET token_version=token_version+1 WHERE company_id=?", companyId);
+                });
+                jdbc.update("UPDATE companies SET status='INACTIVE' WHERE id=?", companyId);
+                jdbc.update("UPDATE companies SET status='ACTIVE' WHERE id=?", companyId);
             }
             queue.processPendingBatch();
             assertNull(tokenHash());
             assertEquals(0, pending());
             assertEquals(0, count("account_token_outbox"));
         }
+    }
+
+    @Test
+    void queuedRequestIsRevokedWhenConcurrentPasswordChangeCommitsAfterIntake() throws Exception {
+        CountDownLatch updated = new CountDownLatch(1);
+        CountDownLatch commit = new CountDownLatch(1);
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var change = executor.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                jdbc.update("UPDATE user_accounts SET password_hash=? WHERE id=?",
+                        encoder.encode("ChangedPass!789"), userId);
+                updated.countDown();
+                try {
+                    if (!commit.await(20, TimeUnit.SECONDS)) throw new IllegalStateException("Commit timed out");
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(exception);
+                }
+            }));
+            try {
+                assertTrue(updated.await(10, TimeUnit.SECONDS));
+                assertEquals(202, request(email, "192.0.2.60"));
+            } finally {
+                commit.countDown();
+            }
+            change.get(20, TimeUnit.SECONDS);
+        }
+        assertEquals(1, queue.processPendingBatch());
+        assertNull(tokenHash());
+        assertEquals(0, count("account_token_outbox"));
+    }
+
+    @Test
+    void rolledBackConcurrentSecurityChangeDoesNotRevokeRequest() throws Exception {
+        CountDownLatch updated = new CountDownLatch(1);
+        CountDownLatch rollback = new CountDownLatch(1);
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var change = executor.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                jdbc.update("UPDATE user_accounts SET password_hash=? WHERE id=?", "rolled-back-hash", userId);
+                updated.countDown();
+                try {
+                    if (!rollback.await(20, TimeUnit.SECONDS)) throw new IllegalStateException("Rollback timed out");
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(exception);
+                }
+                status.setRollbackOnly();
+            }));
+            try {
+                assertTrue(updated.await(10, TimeUnit.SECONDS));
+                assertEquals(202, request(email, "192.0.2.61"));
+            } finally {
+                rollback.countDown();
+            }
+            change.get(20, TimeUnit.SECONDS);
+        }
+        assertEquals(1, queue.processPendingBatch());
+        assertNotNull(tokenHash());
+        assertEquals(1, count("account_token_outbox"));
+    }
+
+    @Test
+    void requestAfterCommittedSecurityChangeCanIssueToken() throws Exception {
+        jdbc.update("UPDATE user_accounts SET password_hash=? WHERE id=?", encoder.encode("ChangedPass!789"), userId);
+        assertEquals(202, request(email, "192.0.2.62"));
+        assertEquals(1, queue.processPendingBatch());
+        assertNotNull(tokenHash());
+        assertEquals(1, count("account_token_outbox"));
+    }
+
+    @Test
+    void authenticatedPasswordChangeRevokesQueuedRequest() throws Exception {
+        String login = mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", email, "password", "OldSecurePass!789"))))
+                .andReturn().getResponse().getContentAsString();
+        String jwt = json.readTree(login).path("data").path("accessToken").asText();
+        assertFalse(jwt.isBlank());
+        assertEquals(202, request(email, "192.0.2.63"));
+        assertEquals(200, mvc.perform(post("/api/v1/auth/password").header("Authorization", "Bearer " + jwt)
+                        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(
+                                Map.of("currentPassword", "OldSecurePass!789", "newPassword", "ChangedPass!789"))))
+                .andReturn().getResponse().getStatus());
+        assertEquals(1, queue.processPendingBatch());
+        assertNull(tokenHash());
+        assertEquals(0, count("account_token_outbox"));
+    }
+
+    @Test
+    void successfulResetConfirmationRevokesQueuedRequest() throws Exception {
+        var token = tokens.issue(java.time.Duration.ofMinutes(10));
+        jdbc.update("""
+                UPDATE user_accounts SET password_reset_token_hash=?, password_reset_expires_at=?,
+                    password_reset_requested_at=now() WHERE id=?
+                """, token.hash(), java.sql.Timestamp.from(token.expiresAt()), userId);
+        assertEquals(202, request(email, "192.0.2.64"));
+        assertEquals(200, mvc.perform(post("/api/v1/auth/password-reset/confirm")
+                        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(
+                                Map.of("token", token.value(), "newPassword", "ChangedPass!789"))))
+                .andReturn().getResponse().getStatus());
+        assertEquals(1, queue.processPendingBatch());
+        assertNull(tokenHash());
+        assertEquals(0, count("account_token_outbox"));
+    }
+
+    @Test
+    void emailChangeAndAccountRecreationRevokeQueuedRequests() throws Exception {
+        assertEquals(202, request(email, "192.0.2.65"));
+        jdbc.update("UPDATE user_accounts SET email=? WHERE id=?", "changed-" + email, userId);
+        jdbc.update("UPDATE user_accounts SET email=? WHERE id=?", email, userId);
+        assertEquals(1, queue.processPendingBatch());
+        assertNull(tokenHash());
+        assertEquals(0, count("account_token_outbox"));
+
+        assertEquals(202, request(email, "192.0.2.66"));
+        UUID companyId = jdbc.queryForObject("SELECT company_id FROM user_accounts WHERE id=?", UUID.class, userId);
+        jdbc.update("DELETE FROM user_accounts WHERE id=?", userId);
+        userId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO user_accounts(id, company_id, display_name, email, password_hash, role, active,
+                                          token_version, row_version, created_at, updated_at)
+                VALUES (?, ?, 'Replacement user', ?, ?, 'COMPANY_ADMIN', true, 0, 0, now(), now())
+                """, userId, companyId, email, encoder.encode("OldSecurePass!789"));
+        assertEquals(1, queue.processPendingBatch());
+        assertNull(tokenHash());
+        assertEquals(0, count("account_token_outbox"));
+    }
+
+    @Test
+    void accountCreationCommittedAfterIntakeCannotReceiveStaleReset() throws Exception {
+        String newEmail = UUID.randomUUID() + "@example.com";
+        UUID companyId = jdbc.queryForObject("SELECT company_id FROM user_accounts WHERE id=?", UUID.class, userId);
+        UUID newUserId = UUID.randomUUID();
+        CountDownLatch inserted = new CountDownLatch(1);
+        CountDownLatch commit = new CountDownLatch(1);
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var creation = executor.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                jdbc.update("""
+                        INSERT INTO user_accounts(id, company_id, display_name, email, password_hash, role, active,
+                                                  token_version, row_version, created_at, updated_at)
+                        VALUES (?, ?, 'New user', ?, ?, 'COMPANY_ADMIN', true, 0, 0, now(), now())
+                        """, newUserId, companyId, newEmail, "new-hash");
+                inserted.countDown();
+                try {
+                    if (!commit.await(20, TimeUnit.SECONDS)) throw new IllegalStateException("Commit timed out");
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(exception);
+                }
+            }));
+            try {
+                assertTrue(inserted.await(10, TimeUnit.SECONDS));
+                assertEquals(202, request(newEmail, "192.0.2.70"));
+            } finally {
+                commit.countDown();
+            }
+            creation.get(20, TimeUnit.SECONDS);
+        }
+        assertEquals(1, queue.processPendingBatch());
+        assertNull(jdbc.queryForObject("SELECT password_reset_token_hash FROM user_accounts WHERE id=?",
+                String.class, newUserId));
+        assertEquals(0, count("account_token_outbox"));
+    }
+
+    @Test
+    void retryAfterSecurityChangeCannotIssueStaleToken() throws Exception {
+        assertEquals(202, request(email, "192.0.2.67"));
+        jdbc.execute("""
+                CREATE FUNCTION test_reset_queue_fail_retry() RETURNS trigger AS $$
+                BEGIN
+                    IF NEW.status = 'COMPLETED' THEN RAISE EXCEPTION 'test failure'; END IF;
+                    RETURN NEW;
+                END;
+                $$ LANGUAGE plpgsql
+                """);
+        jdbc.execute("""
+                CREATE TRIGGER test_reset_queue_fail_retry BEFORE UPDATE ON password_reset_request_queue
+                FOR EACH ROW EXECUTE FUNCTION test_reset_queue_fail_retry()
+                """);
+        try {
+            assertEquals(1, queue.processPendingBatch());
+            assertEquals(1, pending());
+            assertNull(tokenHash());
+            assertEquals(0, count("account_token_outbox"));
+        } finally {
+            jdbc.execute("DROP TRIGGER test_reset_queue_fail_retry ON password_reset_request_queue");
+            jdbc.execute("DROP FUNCTION test_reset_queue_fail_retry()");
+        }
+        jdbc.update("UPDATE user_accounts SET password_hash=? WHERE id=?", encoder.encode("ChangedPass!789"), userId);
+        jdbc.update("UPDATE password_reset_request_queue SET next_attempt_at=now()-interval '1 second'");
+        assertEquals(1, queue.processPendingBatch());
+        assertEquals(0, pending());
+        assertNull(tokenHash());
+        assertEquals(0, count("account_token_outbox"));
+    }
+
+    @Test
+    void concurrentSecurityChangesAndWorkersCannotIssueStaleTokens() throws Exception {
+        CountDownLatch updated = new CountDownLatch(1);
+        CountDownLatch commit = new CountDownLatch(1);
+        CountDownLatch secondStarted = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(3)) {
+            var first = executor.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                jdbc.update("UPDATE user_accounts SET password_hash=? WHERE id=?", "first-change", userId);
+                updated.countDown();
+                try {
+                    if (!commit.await(20, TimeUnit.SECONDS)) throw new IllegalStateException("Commit timed out");
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(exception);
+                }
+            }));
+            try {
+                assertTrue(updated.await(10, TimeUnit.SECONDS));
+                var second = executor.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                    secondStarted.countDown();
+                    jdbc.update("UPDATE user_accounts SET token_version=token_version+1 WHERE id=?", userId);
+                }));
+                assertTrue(secondStarted.await(10, TimeUnit.SECONDS));
+                assertEquals(202, request(email, "192.0.2.68"));
+                assertEquals(202, request(email, "192.0.2.69"));
+                commit.countDown();
+                first.get(20, TimeUnit.SECONDS);
+                second.get(20, TimeUnit.SECONDS);
+                var worker1 = executor.submit(queue::processPendingBatch);
+                var worker2 = executor.submit(queue::processPendingBatch);
+                assertEquals(2, worker1.get(30, TimeUnit.SECONDS) + worker2.get(30, TimeUnit.SECONDS));
+            } finally {
+                commit.countDown();
+            }
+        }
+        assertEquals(0, pending());
+        assertNull(tokenHash());
+        assertEquals(0, count("account_token_outbox"));
     }
 
     @Test
