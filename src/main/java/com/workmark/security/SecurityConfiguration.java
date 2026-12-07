@@ -1,6 +1,8 @@
 package com.workmark.security;
 
 import com.workmark.auth.service.CustomUserDetailsService;
+import com.workmark.auth.service.ClientIpResolver;
+import com.workmark.auth.service.PasswordResetRateLimiter;
 import com.workmark.common.response.ApiResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.context.annotation.Bean;
@@ -21,6 +23,7 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.web.filter.CorsFilter;
 import org.springframework.security.web.header.writers.StaticHeadersWriter;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
@@ -130,6 +133,8 @@ public class SecurityConfiguration {
     SecurityFilterChain securityFilterChain(HttpSecurity http, JwtAuthenticationFilter jwtFilter,
                                             DaoAuthenticationProvider authenticationProvider,
                                             ObjectMapper objectMapper,
+                                            PasswordResetRateLimiter passwordResetRateLimiter,
+                                            ClientIpResolver clientIpResolver,
                                             CorsConfigurationSource corsConfigurationSource,
                                             @Value("${app.api-docs.public:false}") boolean swaggerPublic)
             throws Exception {
@@ -180,6 +185,8 @@ public class SecurityConfiguration {
                                     new ApiResponse<>(false, "Access is forbidden", null,
                                             java.time.Instant.now()));
                         }))
+                .addFilterAfter(new PasswordResetBoundaryFilter(passwordResetRateLimiter, clientIpResolver, objectMapper),
+                        CorsFilter.class)
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();
     }

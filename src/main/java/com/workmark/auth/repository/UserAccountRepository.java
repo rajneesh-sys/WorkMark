@@ -29,7 +29,11 @@ public interface UserAccountRepository extends JpaRepository<UserAccount, UUID> 
             """)
     boolean isTokenCurrentlyValid(@Param("userId") UUID userId, @Param("version") int version);
     @Modifying
-    @Query("update UserAccount u set u.tokenVersion = u.tokenVersion + 1, u.rowVersion = u.rowVersion + 1 where u.companyId = :companyId")
+    @Query("""
+            update UserAccount u set u.tokenVersion = u.tokenVersion + 1, u.rowVersion = u.rowVersion + 1,
+                u.passwordResetTokenHash = null, u.passwordResetExpiresAt = null, u.passwordResetRequestedAt = null
+            where u.companyId = :companyId
+            """)
     int invalidateCompanyTokens(@Param("companyId") UUID companyId);
     long countByRole(UserRole role);
     List<UserAccount> findAllByCompanyIdAndEmployeeIdAndActiveTrue(UUID companyId, UUID employeeId);
@@ -51,6 +55,27 @@ public interface UserAccountRepository extends JpaRepository<UserAccount, UUID> 
     @Query("select u from UserAccount u where u.id = :id and u.companyId = :companyId")
     Optional<UserAccount> findForUpdateByIdAndCompanyId(@Param("id") UUID id,
                                                           @Param("companyId") UUID companyId);
+
+    interface ResetAccount {
+        UUID getId();
+        UUID getCompanyId();
+    }
+
+    @Query("""
+            select u.id as id, u.companyId as companyId from UserAccount u
+            where lower(u.email) = lower(:email) and u.active = true
+            """)
+    Optional<ResetAccount> findResetAccountByEmail(@Param("email") String email);
+
+    @Query(value = """
+            select reset_security_xid is null
+                or pg_visible_in_snapshot(reset_security_xid, cast(:snapshot as pg_snapshot))
+            from user_accounts where id = :id
+            """, nativeQuery = true)
+    boolean wasResetSecurityChangeVisible(@Param("id") UUID id, @Param("snapshot") String snapshot);
+
+    @Query("select u.id as id, u.companyId as companyId from UserAccount u where u.passwordResetTokenHash = :tokenHash")
+    Optional<ResetAccount> findResetAccountByTokenHash(@Param("tokenHash") String tokenHash);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select u from UserAccount u where u.passwordResetTokenHash = :tokenHash")

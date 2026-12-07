@@ -3,6 +3,8 @@ package com.workmark.security;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.workmark.auth.service.CustomUserDetailsService;
 import com.workmark.auth.service.FrontendLinks;
+import com.workmark.auth.service.ClientIpResolver;
+import com.workmark.auth.service.PasswordResetRateLimiter;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
@@ -37,6 +39,8 @@ class ProductionConfigurationStartupTest {
                 .withUserConfiguration(SecurityConfiguration.class, FrontendLinks.class)
                 .withBean(ObjectMapper.class, ObjectMapper::new)
                 .withBean(CustomUserDetailsService.class, () -> mock(CustomUserDetailsService.class))
+                .withBean(ClientIpResolver.class, () -> mock(ClientIpResolver.class))
+                .withBean(PasswordResetRateLimiter.class, () -> mock(PasswordResetRateLimiter.class))
                 .withBean(JwtAuthenticationFilter.class, () -> mock(JwtAuthenticationFilter.class));
     }
 

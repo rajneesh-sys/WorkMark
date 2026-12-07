@@ -65,9 +65,10 @@ paths:
       operationId: requestPasswordReset
       summary: Request password reset instructions
       description: >-
-        Public operation. Returns 202 with a generic message whether or not an
-        account is eligible. Throttled and cooldown requests also remain 202.
-        Production/staging omit developmentToken and deliver through SMTP.
+        Public operation. When intake is available, returns 202 with a generic
+        message whether or not an account is eligible. Throttled and cooldown
+        requests also remain 202. Production/staging omit developmentToken and
+        require asynchronous intake for SMTP delivery.
       security: []
       x-required-roles: []
       requestBody:
@@ -97,6 +98,16 @@ paths:
                 timestamp: "2026-12-06T00:00:00Z"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "413":
+          description: Request body exceeds 4 KiB.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+        "503":
+          description: Production/staging intake is disabled or the request queue is full.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
         "500":
           $ref: "#/components/responses/ServerError"
   /auth/password-reset/confirm:
@@ -104,7 +115,9 @@ paths:
       tags: [Authentication]
       operationId: confirmPasswordReset
       summary: Set a new password with a one-time reset token
-      description: Public operation. Consumes the token and invalidates prior access tokens.
+      description: >-
+        Public operation. Consumes the token and invalidates prior access tokens.
+        All attempts, including malformed requests, count towards a separate IP limit.
       security: []
       x-required-roles: []
       requestBody:
@@ -137,6 +150,16 @@ paths:
                 timestamp: "2026-12-06T00:00:00Z"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "413":
+          description: Request body exceeds 4 KiB.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+        "429":
+          description: Confirmation IP limit or shared rate-limit bucket capacity reached.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
         "500":
           $ref: "#/components/responses/ServerError"
   /companies:

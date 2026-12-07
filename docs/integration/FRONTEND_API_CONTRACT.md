@@ -1,6 +1,6 @@
 # WorkMark frontend API contract
 
-**Base Git revision:** `cfa337f0234c67a8a7819e1a905bc80bf833dcdc`; this contract describes uncommitted changes on top of that revision. See [openapi.yaml](./openapi.yaml) for request/response schemas and [BACKEND_IMPLEMENTATION_REPORT.md](./BACKEND_IMPLEMENTATION_REPORT.md) for deployment gates.
+The password-reset contract is present in PR head `e94e55b3925d6e95dfaf9bd12e06c61d4e143bac`. See [openapi.yaml](./openapi.yaml) for schemas and [the security acceptance report](./PASSWORD_RESET_SECURITY_ACCEPTANCE.md) for subsequent fixes, evidence and deployment gates.
 
 All responses use `{"success":true,"message":"...","data":...,"timestamp":"2026-12-06T00:00:00Z"}`. Errors use `success:false`, a message and either null `data` or a map of validation errors. The sample values below are placeholders, not actual credentials.
 
@@ -12,9 +12,13 @@ All responses use `{"success":true,"message":"...","data":...,"timestamp":"2026-
 | POST `/api/v1/auth/password-reset/request` | Public | `{"email":"admin@example.invalid"}` | `202`, generic message and normally `{}` data |
 | POST `/api/v1/auth/password-reset/confirm` | Public | `{"token":"<reset token>","newPassword":"<new password>"}` | `200`, null data |
 
+Reset tokens use `PASSWORD_RESET_TTL` (default `PT30M`), are single-use, and require an active account and company. A successful reset invalidates existing JWTs; a password change, account deactivation, and company suspension or archival revoke outstanding reset tokens.
+
+When asynchronous request intake is enabled, `202` means the encrypted request was durably accepted or IP-throttled, not that an email was sent. Account limits are applied by the worker; account-throttled requests consume queue capacity but do not issue tokens. In staging/production, valid requests return `503` when asynchronous intake is disabled or the queue is full; clients may retry later without interpreting the response as evidence of account existence. Both reset endpoints return `413` for bodies over 4 KiB, including bodies without a declared length. Confirmation returns `429` when its separate per-IP attempt limit or shared bucket capacity is exhausted; malformed confirmation requests also count. The default is 10 attempts per five-minute window, with progressive blocks from 30 seconds up to 15 minutes. Proxy forwarding is trusted only for configured proxy addresses.
+
 Token fields are nonblank and 40–64 characters. Password fields are nonblank, 12–72 Java characters, at most 72 UTF-8 bytes, and must pass the common/repetitive/sequential password policy. Email is nonblank, valid and at most 254 characters. Invalid bodies/tokens return `400`; employee activation can return `409`. Setup tokens are single-use, with default 24-hour expiry. Reset tokens are single-use, default 30-minute expiry, and invalidate previous JWTs.
 
-Reset requests return the same `202` for unknown/inactive accounts, cooldown, or throttling. The default cooldown is 60 seconds; per-account/IP request thresholds default to 3/10 per 5-minute window, with progressive blocks from 30 seconds up to 15 minutes. A valid existing reset token is not replaced. In prod/staging `developmentToken` is omitted; dev/test can return it. Requests for inactive/archived companies do not queue reset mail.
+When intake is available, reset requests return the same `202` for unknown/inactive accounts, cooldown, or throttling. The default cooldown is 60 seconds; per-account/IP request thresholds default to 3/10 per 5-minute window, with progressive blocks from 30 seconds up to 15 minutes. A valid existing reset token is not replaced. In prod/staging `developmentToken` is omitted; dev/test can return it. Requests for inactive/archived companies do not queue reset mail.
 
 **Frontend browser contract:** public `/activate?token=<setup token>` and `/reset-password?token=<reset token>`. Capture token in transient memory, immediately sanitize the URL, never store it in browser storage, logs, analytics or referrers. These pages are not implemented in this backend. Confirm frontend implementation and redaction before release.
 

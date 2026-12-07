@@ -62,6 +62,29 @@ class InMemoryPasswordResetRateLimiterTest {
     }
 
     @Test
+    void confirmationAdmissionIsIndependentAndProgressivelyBlocks() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-11-22T12:00:00Z"));
+        LoginRateLimitProperties properties = new LoginRateLimitProperties();
+        properties.setResetIpMaxFailures(2);
+        properties.setBaseBlock(Duration.ofSeconds(10));
+        properties.setMaxBlock(Duration.ofSeconds(40));
+        InMemoryPasswordResetRateLimiter limiter = new InMemoryPasswordResetRateLimiter(properties, clock);
+
+        assertTrue(limiter.tryAcquireConfirmation("192.0.2.1"));
+        assertTrue(limiter.tryAcquireConfirmation("192.0.2.1"));
+        assertFalse(limiter.tryAcquireConfirmation("192.0.2.1"));
+        assertTrue(limiter.tryAcquire("192.0.2.1", "account@example.com"));
+        assertTrue(limiter.tryAcquireConfirmation("192.0.2.2"));
+        clock.advance(Duration.ofSeconds(10));
+        assertTrue(limiter.tryAcquireConfirmation("192.0.2.1"));
+        assertTrue(limiter.tryAcquireConfirmation("192.0.2.1"));
+        clock.advance(Duration.ofSeconds(19));
+        assertFalse(limiter.tryAcquireConfirmation("192.0.2.1"));
+        clock.advance(Duration.ofSeconds(1));
+        assertTrue(limiter.tryAcquireConfirmation("192.0.2.1"));
+    }
+
+    @Test
     void concurrentRequestsPreserveAccountFailureThreshold() throws Exception {
         int workers = 12;
         LoginRateLimitProperties properties = new LoginRateLimitProperties();

@@ -131,7 +131,7 @@ public class PostgresAccountTokenOutbox implements AccountTokenOutbox {
 
     private void process(ClaimedMessage message) {
         try {
-            TokenPayload payload = decrypt(message.ciphertext, message.nonce);
+            TokenPayload payload = decrypt(message.ciphertext, message.nonce, TokenPayload.class);
             if (!payload.expiresAt().isAfter(clock.instant())) {
                 markExpired(message);
                 return;
@@ -281,7 +281,10 @@ public class PostgresAccountTokenOutbox implements AccountTokenOutbox {
                 """, sqlTime(now.minus(retention)));
     }
 
-    private byte[] encrypt(TokenPayload payload, byte[] nonce) {
+    byte[] encrypt(Object payload, byte[] nonce) {
+        if (key == null) {
+            throw new IllegalStateException("A valid account token outbox encryption key is required");
+        }
         try {
             byte[] plaintext = objectMapper.writeValueAsBytes(payload);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -292,11 +295,11 @@ public class PostgresAccountTokenOutbox implements AccountTokenOutbox {
         }
     }
 
-    private TokenPayload decrypt(byte[] ciphertext, byte[] nonce) {
+    <T> T decrypt(byte[] ciphertext, byte[] nonce, Class<T> payloadType) {
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_LENGTH_BITS, nonce));
-            return objectMapper.readValue(cipher.doFinal(ciphertext), TokenPayload.class);
+            return objectMapper.readValue(cipher.doFinal(ciphertext), payloadType);
         } catch (GeneralSecurityException | IOException exception) {
             throw new IllegalStateException("Unable to decrypt account token delivery payload", exception);
         }

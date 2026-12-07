@@ -53,6 +53,17 @@ app:
     activation-resend-cooldown: ${ACCOUNT_ACTIVATION_RESEND_COOLDOWN:PT60S}
     password-reset-ttl: ${PASSWORD_RESET_TTL:PT30M}
     password-reset-cooldown: ${PASSWORD_RESET_COOLDOWN:PT60S}
+    password-reset-requests:
+      async-enabled: ${PASSWORD_RESET_ASYNC_ENABLED:false}
+      capacity: ${PASSWORD_RESET_REQUEST_CAPACITY:10000}
+      expiry: ${PASSWORD_RESET_REQUEST_EXPIRY:PT15M}
+      retention: ${PASSWORD_RESET_REQUEST_RETENTION:PT720H}
+      batch-size: ${PASSWORD_RESET_REQUEST_BATCH_SIZE:20}
+      max-attempts: ${PASSWORD_RESET_REQUEST_MAX_ATTEMPTS:8}
+      processing-lease: ${PASSWORD_RESET_REQUEST_PROCESSING_LEASE:PT2M}
+      base-retry-delay: ${PASSWORD_RESET_REQUEST_BASE_RETRY_DELAY:PT5S}
+      max-retry-delay: ${PASSWORD_RESET_REQUEST_MAX_RETRY_DELAY:PT1H}
+      poll-interval-ms: ${PASSWORD_RESET_REQUEST_POLL_INTERVAL_MS:10000}
     outbox:
       encryption-key: ${ACCOUNT_TOKEN_OUTBOX_KEY:}
       poll-interval-ms: ${ACCOUNT_TOKEN_OUTBOX_POLL_INTERVAL_MS:10000}

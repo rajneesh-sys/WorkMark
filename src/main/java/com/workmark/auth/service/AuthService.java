@@ -23,6 +23,8 @@ import com.workmark.employee.repository.EmployeeRepository;
 import com.workmark.security.CurrentUser;
 import com.workmark.security.JwtService;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -31,6 +33,8 @@ import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -52,6 +56,10 @@ public class AuthService {
     private final LoginRateLimiter loginRateLimiter;
     private final PasswordResetRateLimiter passwordResetRateLimiter;
     private final PasswordPolicy passwordPolicy;
+    private final TransactionTemplate resetRequestTransactions;
+    private final PasswordResetRequestQueue resetRequestQueue;
+    private final boolean asyncResetRequests;
+    private final boolean productionLike;
     private final Clock clock;
     private final Duration passwordResetTtl;
     private final Duration passwordResetCooldown;
@@ -63,7 +71,10 @@ public class AuthService {
                        AccountTokenDelivery tokenDelivery, AccountTokenOutbox tokenOutbox,
                        LoginRateLimiter loginRateLimiter,
                        PasswordResetRateLimiter passwordResetRateLimiter,
-                       PasswordPolicy passwordPolicy, Clock clock,
+                       PasswordPolicy passwordPolicy, Clock clock, PlatformTransactionManager transactionManager,
+                       PasswordResetRequestQueue resetRequestQueue,
+                       @Value("${app.auth.password-reset-requests.async-enabled:false}") boolean asyncResetRequests,
+                       Environment environment,
                        @Value("${app.auth.password-reset-ttl:PT30M}") Duration passwordResetTtl,
                        @Value("${app.auth.password-reset-cooldown:PT60S}") Duration passwordResetCooldown,
                        @Value("${app.jwt.expiration-seconds:3600}") long expirationSeconds) {
@@ -79,6 +90,13 @@ public class AuthService {
         this.loginRateLimiter = loginRateLimiter;
         this.passwordResetRateLimiter = passwordResetRateLimiter;
         this.passwordPolicy = passwordPolicy;
+        this.resetRequestTransactions = new TransactionTemplate(transactionManager);
+        this.resetRequestQueue = resetRequestQueue;
+        this.asyncResetRequests = asyncResetRequests;
+        this.productionLike = environment.acceptsProfiles(Profiles.of("prod", "staging"));
+        if (asyncResetRequests && !productionLike) {
+            throw new IllegalStateException("Asynchronous password reset requests require the prod or staging profile");
+        }
         this.clock = clock;
         if (passwordResetTtl.isZero() || passwordResetTtl.isNegative()) {
             throw new IllegalArgumentException("Password reset token TTL must be positive");
@@ -254,7 +272,7 @@ public class AuthService {
         String displayName = linkedEmployee != null
                 ? linkedEmployee.getFirstName() + " " + linkedEmployee.getLastName()
                 : request.displayName();
-        ActivationTokenService.IssuedToken token = activationTokens.issue(passwordResetTtl);
+        ActivationTokenService.IssuedToken token = activationTokens.issue();
         UserAccount account = new UserAccount(companyId, displayName, email, null, request.role());
         account.setEmployeeId(employeeId);
         account.requireActivation(token.hash(), token.expiresAt());
@@ -278,16 +296,27 @@ public class AuthService {
         user.changePassword(passwordEncoder.encode(request.newPassword()));
     }
 
-    @Transactional
     public PasswordResetRequestResponse requestPasswordReset(String email, String remoteAddress) {
+        if (productionLike && !asyncResetRequests) {
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Password reset service is temporarily unavailable");
+        }
         String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
-        if (!passwordResetRateLimiter.isAllowed(remoteAddress, normalizedEmail)) {
+        if (asyncResetRequests) {
+            if (passwordResetRateLimiter.tryAcquireRequestIp(remoteAddress)) {
+                resetRequestQueue.enqueue(normalizedEmail);
+            }
             return new PasswordResetRequestResponse(null);
         }
-        passwordResetRateLimiter.recordRequest(remoteAddress, normalizedEmail);
-        UserAccount candidate = users.findByEmailIgnoreCase(normalizedEmail)
-                .filter(UserAccount::isActive)
-                .orElse(null);
+        if (!passwordResetRateLimiter.tryAcquire(remoteAddress, normalizedEmail)) {
+            return new PasswordResetRequestResponse(null);
+        }
+        return resetRequestTransactions.execute(status -> issuePasswordReset(normalizedEmail, null, null, null));
+    }
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public PasswordResetRequestResponse issuePasswordReset(String normalizedEmail, Instant requestExpiresAt,
+                                                            Long requestSecurityGeneration, String intakeSnapshot) {
+        UserAccountRepository.ResetAccount candidate = users.findResetAccountByEmail(normalizedEmail).orElse(null);
         if (candidate == null) {
             return new PasswordResetRequestResponse(null);
         }
@@ -298,10 +327,17 @@ public class AuthService {
         UserAccount user = users.findForUpdateByEmailIgnoreCase(normalizedEmail)
                 .filter(UserAccount::isActive)
                 .orElse(null);
-        if (user == null || !java.util.Objects.equals(candidate.getCompanyId(), user.getCompanyId())) {
+        if (user == null || !candidate.getId().equals(user.getId())
+                || !java.util.Objects.equals(candidate.getCompanyId(), user.getCompanyId())
+                || (requestSecurityGeneration != null
+                    && user.getResetSecurityGeneration() > requestSecurityGeneration)
+                || (intakeSnapshot != null && !users.wasResetSecurityChangeVisible(user.getId(), intakeSnapshot))) {
             return new PasswordResetRequestResponse(null);
         }
         Instant now = clock.instant();
+        if (requestExpiresAt != null && !requestExpiresAt.isAfter(now)) {
+            return new PasswordResetRequestResponse(null);
+        }
         if (user.getPasswordResetRequestedAt() != null
                 && now.isBefore(user.getPasswordResetRequestedAt().plus(passwordResetCooldown))) {
             return new PasswordResetRequestResponse(null);
@@ -311,7 +347,7 @@ public class AuthService {
                 && now.isBefore(user.getPasswordResetExpiresAt())) {
             return new PasswordResetRequestResponse(null);
         }
-        ActivationTokenService.IssuedToken token = activationTokens.issue();
+        ActivationTokenService.IssuedToken token = activationTokens.issue(passwordResetTtl);
         user.requirePasswordReset(token.hash(), token.expiresAt(), now);
         String exposedToken = deliverOrEnqueue(user, token, AccountTokenDelivery.Purpose.PASSWORD_RESET);
         return new PasswordResetRequestResponse(exposedToken);
@@ -321,8 +357,18 @@ public class AuthService {
     public void resetPassword(PasswordResetConfirmation request) {
         passwordPolicy.validate(request.newPassword());
         String tokenHash = activationTokens.hash(request.token());
+        UserAccountRepository.ResetAccount candidate = users.findResetAccountByTokenHash(tokenHash)
+                .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "Password reset token is invalid or expired"));
+        if (candidate.getCompanyId() != null && companies.findForUpdateById(candidate.getCompanyId())
+                .map(company -> company.getStatus() != CompanyStatus.ACTIVE).orElse(true)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Password reset token is invalid or expired");
+        }
         UserAccount user = users.findForPasswordResetByTokenHash(tokenHash)
-                .filter(account -> account.getPasswordResetExpiresAt().isAfter(clock.instant()))
+                .filter(UserAccount::isActive)
+                .filter(account -> candidate.getId().equals(account.getId()))
+                .filter(account -> java.util.Objects.equals(candidate.getCompanyId(), account.getCompanyId()))
+                .filter(account -> account.getPasswordResetExpiresAt() != null
+                        && account.getPasswordResetExpiresAt().isAfter(clock.instant()))
                 .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "Password reset token is invalid or expired"));
         user.resetPassword(passwordEncoder.encode(request.newPassword()));
         passwordResetRateLimiter.recordSuccess(user.getEmail());
