@@ -24,7 +24,7 @@ import static org.mockito.Mockito.when;
 @ExtendWith(OutputCaptureExtension.class)
 class SmtpAccountTokenDeliveryTest {
     private FrontendLinks links() {
-        return new FrontendLinks("https://workmark.example.com",
+        return new FrontendLinks("https://workmark.in",
                 new org.springframework.mock.env.MockEnvironment().withProperty("spring.profiles.active", "prod"));
     }
 
@@ -55,7 +55,7 @@ class SmtpAccountTokenDeliveryTest {
         verify(sender).send(message);
         assertEquals("<stable-outbox-id@workmark>", message.getHeader("Message-ID", null));
         assertTrue(containsText(message.getContent(),
-                "https://workmark.example.com/activate?token=one-time-secret"));
+                "https://workmark.in/activate?token=one-time-secret"));
     }
 
     @Test
@@ -91,6 +91,9 @@ class SmtpAccountTokenDeliveryTest {
         var local = new FrontendLinks("http://localhost:5173", development);
         assertEquals("http://localhost:5173/reset-password?token=placeholder",
                 local.tokenUrl(AccountTokenDelivery.Purpose.PASSWORD_RESET, "placeholder"));
+        var staging = new FrontendLinks("https://staging.example.com/", production);
+        assertEquals("https://staging.example.com/activate?token=encoded%2Btoken",
+                staging.tokenUrl(AccountTokenDelivery.Purpose.PASSWORD_SETUP, "encoded+token"));
     }
 
     @Test
@@ -103,7 +106,7 @@ class SmtpAccountTokenDeliveryTest {
         delivery.deliver("person@example.com", null, "reset-placeholder",
                 Instant.parse("2026-11-24T12:00:00Z"), AccountTokenDelivery.Purpose.PASSWORD_RESET);
         assertTrue(containsText(message.getContent(),
-                "https://workmark.example.com/reset-password?token=reset-placeholder"));
+                "https://workmark.in/reset-password?token=reset-placeholder"));
     }
 
     private boolean containsText(Object content, String expected) throws Exception {

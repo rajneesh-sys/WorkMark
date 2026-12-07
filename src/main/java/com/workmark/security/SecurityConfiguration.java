@@ -23,7 +23,12 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.header.writers.StaticHeadersWriter;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 
+import java.net.URI;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.util.Arrays;
 import java.util.List;
 
@@ -51,13 +56,30 @@ public class SecurityConfiguration {
 
     @Bean
     CorsConfigurationSource corsConfigurationSource(
-            @Value("${app.cors.allowed-origins:}") String configuredOrigins) {
+            @Value("${app.cors.allowed-origins:}") String configuredOrigins, Environment environment) {
         List<String> origins = Arrays.stream(configuredOrigins.split(","))
                 .map(String::trim)
                 .filter(origin -> !origin.isEmpty())
                 .toList();
         if (origins.contains("*")) {
             throw new IllegalStateException("CORS origins must be explicit; wildcard origins are not supported");
+        }
+        if (environment.acceptsProfiles(Profiles.of("prod", "staging"))) {
+            for (String origin : origins) {
+                URI uri;
+                try {
+                    uri = URI.create(origin);
+                } catch (IllegalArgumentException exception) {
+                    throw new IllegalStateException("CORS origins must be valid HTTPS origins", exception);
+                }
+                String host = uri.getHost();
+                if (!"https".equalsIgnoreCase(uri.getScheme()) || host == null
+                        || isLoopbackHost(host)
+                        || uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null
+                        || !uri.getRawPath().isEmpty() || origin.contains("*")) {
+                    throw new IllegalStateException("Production CORS origins must be explicit non-loopback HTTPS origins");
+                }
+            }
         }
         CorsConfiguration configuration = new CorsConfiguration();
         configuration.setAllowedOrigins(origins);
@@ -68,6 +90,24 @@ public class SecurityConfiguration {
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", configuration);
         return source;
+    }
+
+    private boolean isLoopbackHost(String host) {
+        String normalized = host.toLowerCase(java.util.Locale.ROOT);
+        if (normalized.endsWith(".")) {
+            normalized = normalized.substring(0, normalized.length() - 1);
+        }
+        if (normalized.equals("localhost") || normalized.endsWith(".localhost")) {
+            return true;
+        }
+        if (normalized.contains(":") || normalized.matches("[0-9.]+")) {
+            try {
+                return InetAddress.getByName(normalized).isLoopbackAddress();
+            } catch (UnknownHostException exception) {
+                throw new IllegalStateException("Invalid IP address in CORS origin", exception);
+            }
+        }
+        return false;
     }
 
     @Bean

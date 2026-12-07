@@ -35,6 +35,10 @@ springdoc:
   swagger-ui:
     enabled: ${SWAGGER_ENABLED:false}
 app:
+  frontend:
+    base-url: ${WORKMARK_FRONTEND_BASE_URL:https://workmark.in}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:https://workmark.in}
   auth:
     smtp-enabled: true
   api-docs:

@@ -133,7 +133,7 @@ Legacy `PATCH /api/v1/companies/{id}/status?status=INACTIVE&reason=...` remains 
 
 ## Configuration and unsupported operations
 
-For Azure set `WORKMARK_FRONTEND_BASE_URL=https://<frontend-origin>` alongside database, JWT, SMTP, outbox-key, CORS and proxy settings described in the report. Dev loopback can use `http://localhost:5173`; enable a real STARTTLS SMTP service for resend. Callback URL/query redaction must also be configured in hosting and proxy infrastructure.
+For Azure production set `WORKMARK_FRONTEND_BASE_URL=https://workmark.in` and `CORS_ALLOWED_ORIGINS=https://workmark.in` alongside database, JWT, SMTP, outbox-key and proxy settings described in the report. The separately hosted frontend must configure its API base as `https://api.workmark.in` (including `/api/v1` only if expected by its client). Dev loopback can use `http://localhost:5173`; enable a real STARTTLS SMTP service for resend. Callback URL/query redaction must also be configured in hosting and proxy infrastructure.
 
 Company codes, company permanent deletion/purge, and a frontend implementation are not supported. No company-specific list/lifecycle rate limiter is implemented; resend has the cooldown above. Historical data, migration V15, full test results and outstanding password-reset security gates are covered in the report.
 
