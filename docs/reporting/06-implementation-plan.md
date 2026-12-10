@@ -1,6 +1,6 @@
 # Proposed implementation phases and release gates
 
-Phase 0 is conditionally approved, Phase 1 conditionally accepted and Phase 2 authorized. The reporting-specific inactive-record decision is recorded in [RBAC](05-rbac-and-tenant-security.md). Phases 3-4 need separate approval. Do not deploy, modify Azure, push or merge without separate explicit approval.
+Phase 0 is conditionally approved, Phases 1 and 2 conditionally accepted, and Phase 3 authorized. The reporting-specific inactive-record decision is recorded in [RBAC](05-rbac-and-tenant-security.md). Phase 4 needs separate approval. Do not deploy, modify Azure, push or merge without separate explicit approval.
 
 ## Phase 1: bounded read-only reporting foundation
 
@@ -13,6 +13,8 @@ Implemented scoped upcoming and pending cohorts, pending age with unknown-histor
 ## Phase 3: audited, bounded exports
 
 Approve export audience, content, format library, audit schema, retention cleanup design, snapshot/revocation semantics, size and operational budgets. Defaults are 50,000 CSV rows, 25,000 XLSX rows and 365 days audit retention; validate against measured performance. Add additive audit migration and controlled CSV/XLSX generation, shared row scope and filter validation. No automatic destructive cleanup until reviewed. Require init-audit success before output, safe text and no sensitive fields. Gate: formula injection tests, multi-tenant and reassignment tests, disconnect/crash and audit-failure tests, cap/timeout/temp-file tests, dependency review, migration and rollback rehearsal. No payroll-ready claim.
+
+Phase 3 implementation adds V18 and memory-only exports; see [contract](04-api-contract.md). Release gates above remain open unless supported by recorded evidence, especially production-like performance, dependency review, privileged database access and staging rehearsal.
 
 ## Phase 4: performance, rollout readiness and explicit release approval
 

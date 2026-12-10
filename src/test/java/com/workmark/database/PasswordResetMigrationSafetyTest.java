@@ -63,7 +63,7 @@ class PasswordResetMigrationSafetyTest {
         }
         Flyway upgrade = flyway(fixture.schema, null);
         upgrade.migrate();
-        assertEquals(MigrationVersion.fromVersion("17"), upgrade.info().current().getVersion());
+        assertEquals(MigrationVersion.fromVersion("18"), upgrade.info().current().getVersion());
         assertEquals(3, fixture.jdbc.queryForObject("SELECT count(*) FROM password_reset_request_queue", Integer.class));
         assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
                 () -> new TransactionTemplate(new DataSourceTransactionManager(fixture.dataSource))

@@ -2,7 +2,9 @@
 
 Status: Phase 0 conditionally approved; Phase 1 pre-implementation verification, 2026-12-10. No application changes, live database inspection, production access, load tests, or deployments were performed. Findings are based on the checked-out repository and ephemeral test databases, not a claim about the deployed revision or production data. Inventory covered tracked files, all module and migration names, configuration, build, static OpenAPI, relevant implementation and tests; unrelated authentication internals were not exhaustively reviewed. This is not a penetration test.
 
-Phase 2 follow-up: the data-quality findings and implemented leave cohorts are in [metric definitions](07-metric-definitions.md). No live data was inspected; legacy submission-history and leave-ledger completeness remain unverified. V17 remains the latest migration in this checkout.
+Phase 2 follow-up: the data-quality findings and implemented leave cohorts are in [metric definitions](07-metric-definitions.md). No live data was inspected; legacy submission-history and leave-ledger completeness remain unverified. V17 was the latest migration at the Phase 2 baseline.
+
+Phase 3 follow-up: the checkout adds V18 for export audit events and bounded CSV/XLSX exports. V17 was the pre-Phase-3 baseline, not the current checkout version. No production schema or data has been inspected.
 
 ## Architecture and existing capabilities
 

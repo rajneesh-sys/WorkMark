@@ -8,6 +8,64 @@ servers:
 security:
   - BearerAuth: []
 paths:
+  /exports/{reportType}:
+    get:
+      summary: Generate a bounded, audited report export
+      description: >
+        Same tenant and role scope as the corresponding report. Department attribution
+        and employment status are current. page, size and groupBy are not accepted.
+        Date ranges are inclusive and required for joining, attendance and leave
+        requests, employee summaries and upcoming leave. Apply only filters accepted
+        by the corresponding report. See the reporting API contract for per-type
+        filters, sort fields, output columns and limits.
+      parameters:
+        - name: reportType
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [workforce-summary, employee-directory, joining-trend, attendance-records, attendance-monthly, leave-requests, leave-employees, leave-upcoming, leave-pending]
+        - name: format
+          in: query
+          required: true
+          schema: {type: string, enum: [csv, xlsx]}
+        - name: from
+          in: query
+          schema: {type: string, format: date}
+        - name: to
+          in: query
+          schema: {type: string, format: date}
+        - $ref: '#/components/parameters/Department'
+        - $ref: '#/components/parameters/Employee'
+        - $ref: '#/components/parameters/EmploymentStatus'
+        - $ref: '#/components/parameters/AttendanceStatus'
+        - $ref: '#/components/parameters/LeaveType'
+        - name: sort
+          in: query
+          schema: {type: string}
+          description: Allowed only for detail types; see per-report contract.
+        - name: search
+          in: query
+          schema: {type: string}
+          description: Employee directory only.
+      responses:
+        '200':
+          description: Complete report file; server delivery completion does not prove receipt.
+          headers:
+            Content-Disposition: {schema: {type: string}}
+            X-Export-Request-Id: {schema: {type: string, format: uuid}}
+          content:
+            text/csv:
+              schema: {type: string, format: binary}
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: {type: string, format: binary}
+        '400': {description: Invalid parameter}
+        '401': {description: Authentication required}
+        '403': {description: Forbidden or authorization changed}
+        '404': {description: Filter is inaccessible or not found}
+        '413': {description: Row, scope or byte limit exceeded; narrow filters}
+        '429': {description: Per-process export capacity exhausted}
+        '503': {description: Export generation or authorization verification failed}
   /workforce/summary:
     get:
       summary: Current workforce counts and department distribution

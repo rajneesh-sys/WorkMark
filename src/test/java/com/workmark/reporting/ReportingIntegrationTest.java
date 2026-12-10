@@ -23,6 +23,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -33,7 +35,12 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.math.BigDecimal;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -71,6 +78,11 @@ class ReportingIntegrationTest {
     @Autowired EmployeeRepository employees;
     @Autowired UserAccountRepository users;
     @Autowired JwtService jwt;
+    @Autowired ExportProperties exportProperties;
+    @Autowired ReportExportService exportService;
+    @MockitoSpyBean ExportWriter exportWriter;
+    @MockitoSpyBean ExportAuthorization exportAuthorization;
+    @MockitoSpyBean ExportAuditService exportAudit;
     Company company;
     Employee manager;
     Employee report;
@@ -322,6 +334,10 @@ class ReportingIntegrationTest {
                 .andExpect(status().isForbidden());
         mvc.perform(get("/api/v1/reporting/leave/pending").header(HttpHeaders.AUTHORIZATION, bearer(platform)))
                 .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/reporting/exports/attendance-records")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(platform)).param("format", "csv")
+                        .param("from", "2026-01-01").param("to", "2026-01-31"))
+                .andExpect(status().isForbidden());
         String employeeToken = bearer(employeeAccount);
         jdbc.update("update employees set status = 'INACTIVE' where id = ?", other.getId());
         mvc.perform(get("/api/v1/reporting/attendance/records").header(HttpHeaders.AUTHORIZATION, employeeToken)
@@ -517,5 +533,444 @@ class ReportingIntegrationTest {
         jdbc.update("update companies set status = 'ARCHIVED' where id = ?", company.getId());
         mvc.perform(get("/api/v1/reporting/leave/pending").header(HttpHeaders.AUTHORIZATION, managerToken))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void csvExportUsesReportScopeAndRecordsAuditEvents() throws Exception {
+        MockHttpServletResponse response = mvc.perform(get("/api/v1/reporting/exports/attendance-records")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(managerAccount))
+                        .param("format", "csv").param("from", "2026-01-01").param("to", "2026-01-31"))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andReturn().getResponse();
+        String content = response.getContentAsString(StandardCharsets.UTF_8);
+        org.junit.jupiter.api.Assertions.assertTrue(content.contains(report.getEmployeeCode()));
+        org.junit.jupiter.api.Assertions.assertFalse(content.contains(other.getEmployeeCode()));
+        org.junit.jupiter.api.Assertions.assertTrue(content.contains("departmentAttribution,CURRENT"));
+        UUID requestId = UUID.fromString(response.getHeader("X-Export-Request-Id"));
+        assertEquals(5, jdbc.queryForObject("select count(*) from report_export_audit_events where request_id = ?",
+                Integer.class, requestId));
+        assertEquals(1, jdbc.queryForObject("""
+                select count(*) from report_export_audit_events where request_id = ? and event_type = 'GENERATED'
+                  and company_id = ? and actor_id = ? and row_count = 1
+                """, Integer.class, requestId, company.getId(), managerAccount.getId()));
+    }
+
+    @Test
+    void xlsxExportIsReadableAndContainsScopedRows() throws Exception {
+        MockHttpServletResponse response = mvc.perform(get("/api/v1/reporting/exports/attendance-records")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(managerAccount))
+                        .param("format", "xlsx").param("from", "2026-01-01").param("to", "2026-01-31"))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        try (var workbook = org.apache.poi.ss.usermodel.WorkbookFactory.create(
+                new ByteArrayInputStream(response.getContentAsByteArray()))) {
+            var sheet = workbook.getSheet("Report");
+            org.junit.jupiter.api.Assertions.assertNotNull(sheet);
+            boolean found = false;
+            for (var row : sheet) {
+                for (var cell : row) {
+                    if (cell.getCellType() == org.apache.poi.ss.usermodel.CellType.STRING
+                            && cell.getStringCellValue().equals(report.getEmployeeCode())) found = true;
+                    org.junit.jupiter.api.Assertions.assertNotEquals(org.apache.poi.ss.usermodel.CellType.FORMULA,
+                            cell.getCellType());
+                }
+            }
+            org.junit.jupiter.api.Assertions.assertTrue(found);
+        }
+    }
+
+    @Test
+    void exportRejectsUnauthorizedFormatsAndFilters() throws Exception {
+        String token = bearer(employeeAccount);
+        mvc.perform(get("/api/v1/reporting/exports/leave-pending").header(HttpHeaders.AUTHORIZATION, token)
+                        .param("format", "csv")).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/reporting/exports/attendance-records").header(HttpHeaders.AUTHORIZATION, token)
+                        .param("format", "csv").param("from", "2026-01-01").param("to", "2026-01-31")
+                        .param("employeeId", foreign.getId().toString())).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/reporting/exports/not-a-report").header(HttpHeaders.AUTHORIZATION, token)
+                        .param("format", "csv")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/reporting/exports/attendance-records").header(HttpHeaders.AUTHORIZATION, token)
+                        .param("format", "pdf")).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void revokedDirectReportRejectsWholeExportWithoutReportBytes() throws Exception {
+        MockHttpServletResponse response = exportWithConcurrentChange(
+                () -> jdbc.update("update employees set manager_id = null where id = ?", report.getId()));
+        assertEquals(403, response.getStatus());
+        org.junit.jupiter.api.Assertions.assertFalse(response.getContentAsString().contains(report.getEmployeeCode()));
+        assertEquals(1, jdbc.queryForObject("""
+                select count(*) from report_export_audit_events where company_id = ? and event_type = 'REJECTED'
+                and failure_code = 'AUTHORIZATION'
+                """, Integer.class, company.getId()));
+    }
+
+    @Test
+    void newDirectReportDoesNotExpandInitiallyAuthorizedExport() throws Exception {
+        MockHttpServletResponse response = exportWithConcurrentChange(
+                () -> jdbc.update("update employees set manager_id = ? where id = ?", manager.getId(), other.getId()));
+        assertEquals(200, response.getStatus());
+        String content = response.getContentAsString();
+        org.junit.jupiter.api.Assertions.assertTrue(content.contains(report.getEmployeeCode()));
+        org.junit.jupiter.api.Assertions.assertFalse(content.contains(other.getEmployeeCode()));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "inactive", "employee-inactive", "role", "revoked", "suspended", "archived"})
+    void currentSecurityStateIsRevalidatedBeforeExportDelivery(String change) throws Exception {
+        MockHttpServletResponse response = exportWithConcurrentChange(() -> {
+            switch (change) {
+                case "inactive" -> jdbc.update("update user_accounts set active = false where id = ?", managerAccount.getId());
+                case "employee-inactive" -> jdbc.update("update employees set status = 'INACTIVE' where id = ?",
+                        manager.getId());
+                case "role" -> jdbc.update("update user_accounts set role = 'HR' where id = ?", managerAccount.getId());
+                case "revoked" -> jdbc.update("update user_accounts set token_version = token_version + 1 where id = ?",
+                        managerAccount.getId());
+                case "suspended" -> jdbc.update("update companies set status = 'INACTIVE' where id = ?", company.getId());
+                case "archived" -> jdbc.update("update companies set status = 'ARCHIVED' where id = ?", company.getId());
+                default -> throw new IllegalStateException(change);
+            }
+        });
+        assertEquals(403, response.getStatus());
+        org.junit.jupiter.api.Assertions.assertFalse(response.getContentAsString().contains(report.getEmployeeCode()));
+        org.junit.jupiter.api.Assertions.assertFalse(response.getContentAsString().contains("reportType,"));
+        org.junit.jupiter.api.Assertions.assertNull(response.getHeader(HttpHeaders.CONTENT_DISPOSITION));
+    }
+
+    private MockHttpServletResponse exportWithConcurrentChange(Runnable change) throws Exception {
+        return exportWithConcurrentChange(bearer(managerAccount), change);
+    }
+
+    private MockHttpServletResponse exportWithConcurrentChange(String token, Runnable change) throws Exception {
+        CountDownLatch generating = new CountDownLatch(1);
+        CountDownLatch resume = new CountDownLatch(1);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            ReportingService.ExportGenerator original = (ReportingService.ExportGenerator) invocation.callRealMethod();
+            return (ReportingService.ExportGenerator) (metadata, totals, rows) ->
+                    original.write(metadata, totals, consumer -> {
+                        generating.countDown();
+                        try {
+                            if (!resume.await(20, TimeUnit.SECONDS)) throw new IllegalStateException("Export gate timed out");
+                        } catch (InterruptedException exception) {
+                            Thread.currentThread().interrupt();
+                            throw new IllegalStateException(exception);
+                        }
+                        rows.writeTo(consumer);
+                    });
+        }).when(exportWriter).generator(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        CompletableFuture<MockHttpServletResponse> result = CompletableFuture.supplyAsync(() -> {
+            try {
+                return mvc.perform(get("/api/v1/reporting/exports/attendance-records")
+                                .header(HttpHeaders.AUTHORIZATION, token)
+                                .param("format", "csv").param("from", "2026-01-01").param("to", "2026-01-31"))
+                        .andReturn().getResponse();
+            } catch (Exception exception) {
+                throw new java.util.concurrent.CompletionException(exception);
+            }
+        });
+        try {
+            org.junit.jupiter.api.Assertions.assertTrue(generating.await(20, TimeUnit.SECONDS));
+            change.run();
+        } finally {
+            resume.countDown();
+        }
+        return result.get(30, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void expiredJwtIsRecheckedBeforeDelivery() throws Exception {
+        Instant expires = Instant.now().plusSeconds(3);
+        String secret = "reporting-integration-test-secret-more-than-32-characters";
+        String token = "Bearer " + io.jsonwebtoken.Jwts.builder().subject(managerAccount.getId().toString())
+                .claim("ver", managerAccount.getTokenVersion()).issuer("workmark").audience().add("workmark-api").and()
+                .issuedAt(java.util.Date.from(Instant.now())).expiration(java.util.Date.from(expires))
+                .signWith(io.jsonwebtoken.security.Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8))).compact();
+        MockHttpServletResponse response = exportWithConcurrentChange(token, () ->
+                org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(8))
+                        .until(() -> Instant.now().isAfter(expires.plusSeconds(1))));
+        assertEquals(403, response.getStatus());
+        org.junit.jupiter.api.Assertions.assertFalse(response.getContentAsString().contains(report.getEmployeeCode()));
+    }
+
+    @Test
+    void unavailableAuthorizationOrAuditFailsBeforeReportBytes() throws Exception {
+        org.mockito.Mockito.doThrow(new org.springframework.dao.DataAccessResourceFailureException("test"))
+                .when(exportAuthorization).verify(org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        MockHttpServletResponse response = mvc.perform(get("/api/v1/reporting/exports/attendance-records")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(managerAccount))
+                        .param("format", "csv").param("from", "2026-01-01").param("to", "2026-01-31"))
+                .andExpect(status().isServiceUnavailable()).andReturn().getResponse();
+        org.junit.jupiter.api.Assertions.assertFalse(response.getContentAsString().contains(report.getEmployeeCode()));
+        assertEquals(1, jdbc.queryForObject("""
+                select count(*) from report_export_audit_events where company_id = ? and event_type = 'REJECTED'
+                  and failure_code = 'AUTHORIZATION'
+                """, Integer.class, company.getId()));
+    }
+
+    @Test
+    void auditFailureBeforeDeliveryPreventsReportBytes() throws Exception {
+        org.mockito.Mockito.doThrow(new org.springframework.dao.DataAccessResourceFailureException("test"))
+                .when(exportAudit).record(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.eq(ExportAuditService.Event.GENERATED),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.isNull());
+        MockHttpServletResponse response = mvc.perform(get("/api/v1/reporting/exports/attendance-records")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(managerAccount))
+                        .param("format", "csv").param("from", "2026-01-01").param("to", "2026-01-31"))
+                .andExpect(status().isServiceUnavailable()).andReturn().getResponse();
+        org.junit.jupiter.api.Assertions.assertFalse(response.getContentAsString().contains(report.getEmployeeCode()));
+        assertEquals(1, jdbc.queryForObject("""
+                select count(*) from report_export_audit_events where company_id = ? and event_type = 'FAILED'
+                """, Integer.class, company.getId()));
+    }
+
+    @Test
+    void initialAuditFailureReturnsServiceUnavailableWithoutReportBytes() throws Exception {
+        org.mockito.Mockito.doThrow(new org.springframework.dao.DataAccessResourceFailureException("test"))
+                .when(exportAudit).record(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.eq(ExportAuditService.Event.REQUESTED),
+                        org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull(),
+                        org.mockito.ArgumentMatchers.isNull());
+        MockHttpServletResponse response = mvc.perform(get("/api/v1/reporting/exports/attendance-records")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(managerAccount))
+                        .param("format", "csv").param("from", "2026-01-01").param("to", "2026-01-31"))
+                .andExpect(status().isServiceUnavailable()).andReturn().getResponse();
+        org.junit.jupiter.api.Assertions.assertFalse(response.getContentAsString().contains(report.getEmployeeCode()));
+    }
+
+    @Test
+    void deliveryAuditFailureStopsAfterFirstByteAndRecordsInterruption() throws Exception {
+        org.mockito.Mockito.doThrow(new org.springframework.dao.DataAccessResourceFailureException("test"))
+                .when(exportAudit).record(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.eq(ExportAuditService.Event.DELIVERY_STARTED),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.isNull());
+        var current = new CurrentUser(admin.getId(), admin.getCompanyId(), admin.getEmployeeId(),
+                admin.getEmail(), "hash", admin.getRole(), admin.getTokenVersion());
+        var filters = new org.springframework.util.LinkedMultiValueMap<String, String>();
+        filters.add("from", "2026-01-01");
+        filters.add("to", "2026-01-31");
+        var response = new MockHttpServletResponse();
+        org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class,
+                () -> exportService.export(current, bearer(admin).substring(7), ExportReportType.ATTENDANCE,
+                        ExportFormat.CSV, filters, response));
+        assertEquals(1, response.getContentAsByteArray().length);
+        assertEquals(1, jdbc.queryForObject("""
+                select count(*) from report_export_audit_events where request_id = ? and event_type = 'DELIVERY_INTERRUPTED'
+                """, Integer.class, UUID.fromString(response.getHeader("X-Export-Request-Id"))));
+    }
+
+    @Test
+    void exportEnforcesActualRowAndByteLimitsWithoutPartialFiles() throws Exception {
+        int oldRows = exportProperties.getMaxCsvRows();
+        int oldBytes = exportProperties.getMaxBytes();
+        try {
+            exportProperties.setMaxCsvRows(1);
+            mvc.perform(get("/api/v1/reporting/exports/attendance-records")
+                            .header(HttpHeaders.AUTHORIZATION, bearer(managerAccount))
+                            .param("format", "csv").param("from", "2026-01-01").param("to", "2026-01-31"))
+                    .andExpect(status().isOk());
+            MockHttpServletResponse tooMany = mvc.perform(get("/api/v1/reporting/exports/attendance-records")
+                            .header(HttpHeaders.AUTHORIZATION, bearer(admin))
+                            .param("format", "csv").param("from", "2026-01-01").param("to", "2026-01-31"))
+                    .andExpect(status().isPayloadTooLarge()).andReturn().getResponse();
+            org.junit.jupiter.api.Assertions.assertFalse(tooMany.getContentAsString().contains(report.getEmployeeCode()));
+            exportProperties.setMaxCsvRows(oldRows);
+            exportProperties.setMaxBytes(32);
+            mvc.perform(get("/api/v1/reporting/exports/attendance-records")
+                            .header(HttpHeaders.AUTHORIZATION, bearer(managerAccount))
+                            .param("format", "csv").param("from", "2026-01-01").param("to", "2026-01-31"))
+                    .andExpect(status().isPayloadTooLarge());
+        } finally {
+            exportProperties.setMaxCsvRows(oldRows);
+            exportProperties.setMaxBytes(oldBytes);
+        }
+    }
+
+    @Test
+    void xlsxRejectsExcessRowsAndDoesNotCreatePoiTemporaryFiles() throws Exception {
+        int oldRows = exportProperties.getMaxExcelRows();
+        org.apache.poi.util.TempFile.setTempFileCreationStrategy(new org.apache.poi.util.TempFileCreationStrategy() {
+            public java.io.File createTempFile(String prefix, String suffix) throws java.io.IOException {
+                throw new java.io.IOException("Temporary files are forbidden");
+            }
+            public java.io.File createTempDirectory(String prefix) throws java.io.IOException {
+                throw new java.io.IOException("Temporary directories are forbidden");
+            }
+        });
+        try {
+            exportProperties.setMaxExcelRows(1);
+            mvc.perform(get("/api/v1/reporting/exports/attendance-records")
+                            .header(HttpHeaders.AUTHORIZATION, bearer(managerAccount))
+                            .param("format", "xlsx").param("from", "2026-01-01").param("to", "2026-01-31"))
+                    .andExpect(status().isOk());
+            MockHttpServletResponse response = mvc.perform(get("/api/v1/reporting/exports/attendance-records")
+                            .header(HttpHeaders.AUTHORIZATION, bearer(admin))
+                            .param("format", "xlsx").param("from", "2026-01-01").param("to", "2026-01-31"))
+                    .andExpect(status().isPayloadTooLarge()).andReturn().getResponse();
+            org.junit.jupiter.api.Assertions.assertFalse(response.getContentAsString().contains(report.getEmployeeCode()));
+        } finally {
+            org.apache.poi.util.TempFile.setTempFileCreationStrategy(
+                    new org.apache.poi.util.DefaultTempFileCreationStrategy());
+            exportProperties.setMaxExcelRows(oldRows);
+        }
+    }
+
+    @Test
+    void spreadsheetTextIsSafeAndUnicodeAndNumbersArePreserved() throws Exception {
+        jdbc.update("update employees set first_name = ?, last_name = ? where id = ?",
+                "  =SUM(1,1)", "\t@unicode-\u03a9", report.getId());
+        String token = bearer(admin);
+        MockHttpServletResponse csv = mvc.perform(get("/api/v1/reporting/exports/employee-directory")
+                        .header(HttpHeaders.AUTHORIZATION, token).param("format", "csv")
+                        .param("employeeId", report.getId().toString()))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        try (var parser = org.apache.commons.csv.CSVFormat.DEFAULT.parse(
+                new java.io.StringReader(csv.getContentAsString(StandardCharsets.UTF_8)))) {
+            boolean safeFirst = false;
+            boolean safeLast = false;
+            for (var record : parser) {
+                for (String value : record) {
+                    if (value.equals("'  =SUM(1,1)")) safeFirst = true;
+                    if (value.equals("'\t@unicode-\u03a9")) safeLast = true;
+                }
+            }
+            org.junit.jupiter.api.Assertions.assertTrue(safeFirst && safeLast);
+        }
+        MockHttpServletResponse excel = mvc.perform(get("/api/v1/reporting/exports/employee-directory")
+                        .header(HttpHeaders.AUTHORIZATION, token).param("format", "xlsx")
+                        .param("employeeId", report.getId().toString()))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        try (var workbook = org.apache.poi.ss.usermodel.WorkbookFactory.create(
+                new ByteArrayInputStream(excel.getContentAsByteArray()))) {
+            boolean exact = false;
+            for (var row : workbook.getSheet("Report")) {
+                for (var cell : row) {
+                    org.junit.jupiter.api.Assertions.assertNotEquals(org.apache.poi.ss.usermodel.CellType.FORMULA,
+                            cell.getCellType());
+                    if (cell.getCellType() == org.apache.poi.ss.usermodel.CellType.STRING
+                            && cell.getStringCellValue().equals("  =SUM(1,1)")) exact = true;
+                }
+            }
+            org.junit.jupiter.api.Assertions.assertTrue(exact);
+        }
+    }
+
+    @Test
+    void concurrentExportsAreRejectedWhilePermitsAreHeld() throws Exception {
+        CountDownLatch generating = new CountDownLatch(2);
+        CountDownLatch resume = new CountDownLatch(1);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            ReportingService.ExportGenerator original = (ReportingService.ExportGenerator) invocation.callRealMethod();
+            return (ReportingService.ExportGenerator) (metadata, totals, rows) ->
+                    original.write(metadata, totals, consumer -> {
+                        generating.countDown();
+                        try {
+                            if (!resume.await(20, TimeUnit.SECONDS)) throw new IllegalStateException("Export gate timed out");
+                        } catch (InterruptedException exception) {
+                            Thread.currentThread().interrupt();
+                            throw new IllegalStateException(exception);
+                        }
+                        rows.writeTo(consumer);
+                    });
+        }).when(exportWriter).generator(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        String token = bearer(admin);
+        java.util.function.Supplier<MockHttpServletResponse> request = () -> {
+            try {
+                return mvc.perform(get("/api/v1/reporting/exports/attendance-records")
+                                .header(HttpHeaders.AUTHORIZATION, token)
+                                .param("format", "csv").param("from", "2026-01-01").param("to", "2026-01-31"))
+                        .andReturn().getResponse();
+            } catch (Exception exception) {
+                throw new java.util.concurrent.CompletionException(exception);
+            }
+        };
+        CompletableFuture<MockHttpServletResponse> first = CompletableFuture.supplyAsync(request);
+        CompletableFuture<MockHttpServletResponse> second = CompletableFuture.supplyAsync(request);
+        try {
+            org.junit.jupiter.api.Assertions.assertTrue(generating.await(20, TimeUnit.SECONDS));
+            assertEquals(429, request.get().getStatus());
+        } finally {
+            resume.countDown();
+        }
+        assertEquals(200, first.get(30, TimeUnit.SECONDS).getStatus());
+        assertEquals(200, second.get(30, TimeUnit.SECONDS).getStatus());
+    }
+
+    @Test
+    void allSupportedReportsExportAndSelfScopeRemainsRestricted() throws Exception {
+        leave(report, "SICK", "2026-01-03", "2026-01-04", "2", "APPROVED");
+        leave(report, "CASUAL", "2026-01-10", "2026-01-10", "1", "PENDING");
+        for (String type : new String[]{"workforce-summary", "employee-directory", "joining-trend",
+                "attendance-records", "attendance-monthly", "leave-requests", "leave-employees",
+                "leave-upcoming", "leave-pending"}) {
+            var request = get("/api/v1/reporting/exports/" + type).header(HttpHeaders.AUTHORIZATION, bearer(admin))
+                    .param("format", "csv");
+            if (!type.equals("workforce-summary") && !type.equals("employee-directory") && !type.equals("leave-pending")) {
+                request.param("from", "2026-01-01").param("to", "2026-01-31");
+            }
+
+            MockHttpServletResponse response = mvc.perform(request).andExpect(status().isOk())
+                    .andReturn().getResponse();
+            org.junit.jupiter.api.Assertions.assertTrue(response.getContentAsString().contains("reportType," + type));
+        }
+        MockHttpServletResponse self = mvc.perform(get("/api/v1/reporting/exports/attendance-records")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(employeeAccount))
+                        .param("format", "csv").param("from", "2026-01-01").param("to", "2026-01-31"))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        org.junit.jupiter.api.Assertions.assertTrue(self.getContentAsString().contains(other.getEmployeeCode()));
+        org.junit.jupiter.api.Assertions.assertFalse(self.getContentAsString().contains(report.getEmployeeCode()));
+        mvc.perform(get("/api/v1/reporting/exports/employee-directory")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(employeeAccount)).param("format", "csv"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void largeDirectoryExportsAtExcelRowLimit() throws Exception {
+        jdbc.update("""
+                insert into employees(id, company_id, employee_code, first_name, last_name, email,
+                                      joining_date, status, created_at, updated_at)
+                select gen_random_uuid(), ?, 'BENCH-' || i, 'First', 'Last', 'bench-' || i || ?,
+                       date '2025-01-01', 'ACTIVE', now(), now()
+                from generate_series(1, 24997) i
+                """, company.getId(), "-" + company.getId() + "@example.test");
+        for (String format : new String[]{"csv", "xlsx"}) {
+            long start = System.nanoTime();
+            MockHttpServletResponse response = mvc.perform(get("/api/v1/reporting/exports/employee-directory")
+                            .header(HttpHeaders.AUTHORIZATION, bearer(admin)).param("format", format))
+                    .andExpect(status().isOk()).andReturn().getResponse();
+            long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            assertEquals(25_000L, jdbc.queryForObject("""
+                    select row_count from report_export_audit_events where request_id = ? and event_type = 'GENERATED'
+                    """, Long.class, UUID.fromString(response.getHeader("X-Export-Request-Id"))));
+            System.out.printf("Synthetic directory: rows=25000 format=%s bytes=%d elapsedMs=%d%n",
+                    format, response.getContentAsByteArray().length, elapsedMillis);
+        }
+    }
+
+    @Test
+    void exportRejectsUnauthorizedDepartmentAndExpiredRange() throws Exception {
+        UUID department = UUID.randomUUID();
+        jdbc.update("""
+                insert into departments(id, company_id, department_name, status, created_at, updated_at)
+                values (?, ?, ?, 'ACTIVE', now(), now())
+                """, department, company.getId(), "Hidden-" + department);
+        jdbc.update("update employees set department_id = ? where id = ?", department, other.getId());
+        String token = bearer(managerAccount);
+        mvc.perform(get("/api/v1/reporting/exports/attendance-records").header(HttpHeaders.AUTHORIZATION, token)
+                        .param("format", "csv").param("from", "2026-01-01").param("to", "2026-01-31")
+                        .param("departmentId", department.toString())).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/reporting/exports/attendance-records").header(HttpHeaders.AUTHORIZATION, token)
+                        .param("format", "csv").param("from", "2025-01-01").param("to", "2026-12-31"))
+                .andExpect(status().isBadRequest());
     }
 }

@@ -16,8 +16,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.MultiValueMap;
+import org.springframework.util.LinkedMultiValueMap;
 
 import java.sql.Date;
+import java.sql.ResultSetMetaData;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.LocalDate;
@@ -32,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 @Service
 public class ReportingService {
@@ -54,25 +57,27 @@ public class ReportingService {
     @Transactional(readOnly = true)
     public ReportModels.WorkforceReport workforce(UUID companyId, CurrentUser user,
                                                    MultiValueMap<String, String> input) {
-        Context c = context(companyId, user, input, Set.of(), false, true);
+        ReportQuery query = workforceQuery(companyId, user, input);
+        Context c = query.context;
         Map<String, Object> counts = jdbc.queryForMap("""
                 select count(*) as total,
                        count(*) filter (where e.status = 'ACTIVE') as active,
                        count(*) filter (where e.status = 'INACTIVE') as inactive
                 from employees e
                 """ + c.where, c.params);
-        String grouping = """
-                select e.department_id as "departmentId", d.department_name as "departmentName", count(*) as "count"
-                from employees e left join departments d on d.id = e.department_id and d.company_id = e.company_id
-                """ + c.where + " group by e.department_id, d.department_name";
         return new ReportModels.WorkforceReport(metadata(c), number(counts, "total"), number(counts, "active"),
-                number(counts, "inactive"), page(grouping, " order by \"departmentName\" asc nulls last, \"departmentId\"",
-                c));
+                number(counts, "inactive"), page(query.sql, query.order, c));
     }
 
     @Transactional(readOnly = true)
     public ReportModels.PagedReport report(String kind, UUID companyId, CurrentUser user,
                                             MultiValueMap<String, String> input) {
+        ReportQuery query = reportQuery(kind, companyId, user, input);
+        return new ReportModels.PagedReport(metadata(query.context), page(query.sql, query.order, query.context));
+    }
+
+    private ReportQuery reportQuery(String kind, UUID companyId, CurrentUser user,
+                                    MultiValueMap<String, String> input) {
         boolean joining = kind.equals("joining");
         boolean attendance = kind.startsWith("attendance");
         boolean summary = kind.endsWith("summary");
@@ -162,15 +167,25 @@ public class ReportingService {
                         "employeeId", "\"employeeId\"", "status", "\"status\"", "id", "\"id\""), "startDate");
             }
         }
-        return new ReportModels.PagedReport(metadata(c), page(sql, order, c));
+        return new ReportQuery(c, sql, order);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ReportModels.UpcomingReport upcoming(UUID companyId, CurrentUser user,
                                                 MultiValueMap<String, String> input) {
-        Context c = context(companyId, user, input, Set.of("from", "to", "leaveType", "sort"), true, false);
         Instant now = clock.instant();
         ZoneId zone = timeZones.zoneFor(companyId);
+        ReportQuery query = upcomingQuery(companyId, user, input, now, zone);
+        Map<String, Object> counts = jdbc.queryForMap(
+                "select count(*) as requests, count(distinct \"employeeId\") as employees from ("
+                        + query.sql + ") upcoming_rows", query.context.params);
+        return new ReportModels.UpcomingReport(metadata(query.context, now, zone), number(counts, "requests"),
+                number(counts, "employees"), page(query.sql, query.order, query.context));
+    }
+
+    private ReportQuery upcomingQuery(UUID companyId, CurrentUser user, MultiValueMap<String, String> input,
+                                      Instant now, ZoneId zone) {
+        Context c = context(companyId, user, input, Set.of("from", "to", "leaveType", "sort"), true, false);
         LocalDate today = LocalDate.ofInstant(now, zone);
         c.params.addValue("today", Date.valueOf(today));
         String from = leaveFrom(c) + leaveTypeFilter(input, c)
@@ -180,19 +195,29 @@ public class ReportingService {
         if (!input.containsKey("employmentStatus")) from += " and e.status = 'ACTIVE'";
         String ordering = order(input, Map.of("startDate", "\"startDate\"", "endDate", "\"endDate\"",
                 "employeeId", "\"employeeId\"", "id", "\"id\""), "startDate");
-        Map<String, Object> counts = jdbc.queryForMap(
-                "select count(*) as requests, count(distinct e.id) as employees " + from, c.params);
         String sql = leaveRows() + from;
-        return new ReportModels.UpcomingReport(metadata(c, now, zone), number(counts, "requests"),
-                number(counts, "employees"), page(sql, ordering, c));
+        return new ReportQuery(c, sql, ordering);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ReportModels.PendingReport pending(UUID companyId, CurrentUser user,
                                               MultiValueMap<String, String> input) {
-        Context c = context(companyId, user, input, Set.of("leaveType", "sort"), false, true);
         Instant now = clock.instant();
         ZoneId zone = timeZones.zoneFor(companyId);
+        ReportQuery query = pendingQuery(companyId, user, input, now);
+        Map<String, Object> counts = jdbc.queryForMap("""
+                select count(*) as total,
+                       count(*) filter (where "activeEmployee") as active,
+                       count(*) filter (where "submittedAt" is null) as unknown
+                from (
+                """ + query.sql + ") pending_rows", query.context.params);
+        return new ReportModels.PendingReport(metadata(query.context, now, zone), number(counts, "total"),
+                number(counts, "active"), number(counts, "unknown"), page(query.sql, query.order, query.context));
+    }
+
+    private ReportQuery pendingQuery(UUID companyId, CurrentUser user, MultiValueMap<String, String> input,
+                                     Instant now) {
+        Context c = context(companyId, user, input, Set.of("leaveType", "sort"), false, true);
         c.params.addValue("capturedNow", now.atOffset(ZoneOffset.UTC));
         String from = leaveJoins() + """
                 left join lateral (
@@ -206,11 +231,6 @@ public class ReportingService {
         String valid = "h.submitted_count = 1 and h.valid_count = 1 and h.submitted_at <= :capturedNow";
         String ordering = order(input, Map.of("submittedAt", "\"submittedAt\"", "employeeId", "\"employeeId\"",
                 "startDate", "\"startDate\"", "id", "\"id\""), "submittedAt");
-        Map<String, Object> counts = jdbc.queryForMap("""
-                select count(*) as total,
-                       count(*) filter (where e.status = 'ACTIVE') as active,
-                       count(*) filter (where not (
-                """ + valid + ")) as unknown " + from, c.params);
         String sql = """
                 select l.id as "id", e.id as "employeeId", e.employee_code as "employeeCode",
                        l.leave_type as "leaveType", l.start_date as "startDate", l.end_date as "endDate",
@@ -219,8 +239,7 @@ public class ReportingService {
                 + " case when " + valid
                 + " then floor(extract(epoch from (:capturedNow - h.submitted_at)) / 60)::bigint end as \"ageMinutes\", "
                 + " (e.status = 'ACTIVE') as \"activeEmployee\" " + from;
-        return new ReportModels.PendingReport(metadata(c, now, zone), number(counts, "total"),
-                number(counts, "active"), number(counts, "unknown"), page(sql, ordering, c));
+        return new ReportQuery(c, sql, ordering);
     }
 
     @Transactional(readOnly = true)
@@ -265,6 +284,148 @@ public class ReportingService {
                        l.number_of_days as "numberOfDays", l.status as "status", e.status as "employmentStatus"
                 """;
     }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    ExportSnapshot generateExport(ExportReportType type, UUID companyId, CurrentUser user,
+                                  MultiValueMap<String, String> input, int rowLimit,
+                                  int scopeLimit, int timeoutSeconds, ExportGenerator generator) {
+        if (input.containsKey("page") || input.containsKey("size") || input.containsKey("groupBy")) {
+            throw bad("Pagination and grouping are not accepted for this export");
+        }
+        Instant now = clock.instant();
+        ZoneId zone = timeZones.zoneFor(companyId);
+        MultiValueMap<String, String> params = new LinkedMultiValueMap<>(input);
+        ReportQuery query = switch (type) {
+            case JOINING -> reportQuery("joining", companyId, user, params);
+            case ATTENDANCE -> reportQuery("attendance-records", companyId, user, params);
+            case ATTENDANCE_MONTHLY -> {
+                params.add("groupBy", "month");
+                yield reportQuery("attendance-summary", companyId, user, params);
+            }
+            case LEAVE_REQUESTS -> reportQuery("leave-requests", companyId, user, params);
+            case LEAVE_EMPLOYEES -> {
+                params.add("groupBy", "employee");
+                yield reportQuery("leave-summary", companyId, user, params);
+            }
+            case UPCOMING -> upcomingQuery(companyId, user, params, now, zone);
+            case PENDING -> pendingQuery(companyId, user, params, now);
+            case WORKFORCE -> workforceQuery(companyId, user, params);
+            case DIRECTORY -> directoryQuery(companyId, user, params);
+        };
+        Context c = query.context;
+        jdbc.queryForObject("select set_config('statement_timeout', :timeout, true)",
+                new MapSqlParameterSource("timeout", (timeoutSeconds * 1000L) + "ms"), String.class);
+        List<UUID> scopedEmployees = new ArrayList<>();
+        String scopeWhere = c.where;
+        if (type == ExportReportType.UPCOMING && !input.containsKey("employmentStatus")) {
+            scopeWhere += " and e.status = 'ACTIVE'";
+        }
+        jdbc.execute("select e.id from employees e" + scopeWhere + " order by e.id", c.params,
+                (org.springframework.jdbc.core.PreparedStatementCallback<Void>) statement -> {
+                    statement.setFetchSize(100);
+                    statement.setQueryTimeout(timeoutSeconds);
+                    try (var rows = statement.executeQuery()) {
+                        while (rows.next()) {
+                            if (scopedEmployees.size() == scopeLimit) throw tooLarge();
+                            scopedEmployees.add(rows.getObject(1, UUID.class));
+                        }
+                    }
+                    return null;
+                });
+        Map<String, Object> totals = switch (type) {
+            case WORKFORCE -> jdbc.queryForMap("""
+                    select count(*) as total, count(*) filter (where e.status = 'ACTIVE') as active,
+                           count(*) filter (where e.status = 'INACTIVE') as inactive
+                    from employees e
+                    """ + c.where, c.params);
+            case UPCOMING -> jdbc.queryForMap("""
+                    select count(*) as "requestCount", count(distinct "employeeId") as "employeeCount"
+                    from (
+                    """ + query.sql + ") export_upcoming", c.params);
+            case PENDING -> jdbc.queryForMap("""
+                    select count(*) as "pendingRequestCount",
+                           count(*) filter (where "activeEmployee") as "activeEmployeeRequestCount",
+                           count(*) filter (where "submittedAt" is null) as "unknownSubmissionCount"
+                    from (
+                    """ + query.sql + ") export_pending", c.params);
+            default -> Map.of();
+        };
+        long[] count = {0};
+        generator.write(metadata(c, now, zone), totals, consumer ->
+                jdbc.execute(query.sql + query.order, c.params,
+                        (org.springframework.jdbc.core.PreparedStatementCallback<Void>) statement -> {
+                            statement.setFetchSize(100);
+                            statement.setQueryTimeout(timeoutSeconds);
+                            try (var rows = statement.executeQuery()) {
+                                ResultSetMetaData columns = rows.getMetaData();
+                                while (rows.next()) {
+                                    if (count[0] == rowLimit) throw tooLarge();
+                                    Map<String, Object> row = new LinkedHashMap<>();
+                                    for (int i = 1; i <= columns.getColumnCount(); i++) {
+                                        Object value = rows.getObject(i);
+                                        row.put(columns.getColumnLabel(i), value instanceof Timestamp timestamp
+                                                ? timestamp.toInstant() : value instanceof Date date
+                                                ? date.toLocalDate() : value);
+                                    }
+                                    consumer.accept(row);
+                                    count[0]++;
+                                }
+                            }
+                            return null;
+                        }));
+        return new ExportSnapshot(List.copyOf(scopedEmployees), count[0]);
+    }
+
+    private ReportQuery workforceQuery(UUID companyId, CurrentUser user, MultiValueMap<String, String> input) {
+        Context c = context(companyId, user, input, Set.of(), false, true);
+        String sql = """
+                select e.department_id as "departmentId", d.department_name as "departmentName", count(*) as "count"
+                from employees e left join departments d on d.id = e.department_id and d.company_id = e.company_id
+                """ + c.where + " group by e.department_id, d.department_name";
+        return new ReportQuery(c, sql, " order by \"departmentName\" asc nulls last, \"departmentId\"");
+    }
+
+    private ReportQuery directoryQuery(UUID companyId, CurrentUser user, MultiValueMap<String, String> input) {
+        Context c = context(companyId, user, input, Set.of("search", "sort"), false, true);
+        String search = single(input, "search", "").trim();
+        if (search.length() > 254) throw bad("Invalid report parameter");
+        String sql = """
+                select e.id as "employeeId", e.id as "id", e.employee_code as "employeeCode",
+                       e.first_name as "firstName", e.last_name as "lastName",
+                       e.department_id as "departmentId", e.designation as "designation",
+                       e.joining_date as "joiningDate", e.status as "employmentStatus"
+                from employees e
+                """ + c.where;
+        if (!search.isEmpty()) {
+            c.params.addValue("search", search);
+            sql += """
+                     and (lower(e.first_name) like lower(concat('%', :search, '%'))
+                       or lower(e.last_name) like lower(concat('%', :search, '%'))
+                       or lower(e.email) like lower(concat('%', :search, '%'))
+                       or lower(e.employee_code) like lower(concat('%', :search, '%')))
+                    """;
+        }
+        String ordering = order(input, Map.of("employeeCode", "\"employeeCode\"", "firstName", "\"firstName\"",
+                "lastName", "\"lastName\"", "designation", "\"designation\"", "joiningDate", "\"joiningDate\"",
+                "status", "\"employmentStatus\"", "id", "\"id\""), "lastName");
+        return new ReportQuery(c, sql, ordering);
+    }
+
+    private static ApiException tooLarge() {
+        return new ApiException(HttpStatus.PAYLOAD_TOO_LARGE, "Export is too large; narrow the filters");
+    }
+
+    @FunctionalInterface
+    interface ExportGenerator {
+        void write(ReportModels.Metadata metadata, Map<String, Object> totals, RowProducer rows);
+    }
+
+    @FunctionalInterface
+    interface RowProducer {
+        void writeTo(Consumer<Map<String, Object>> consumer);
+    }
+
+    record ExportSnapshot(List<UUID> scopedEmployees, long rowCount) {}
 
     private Context context(UUID companyId, CurrentUser user, MultiValueMap<String, String> input,
                             Set<String> extra, boolean dates, boolean staffOrManager) {
@@ -414,4 +575,5 @@ public class ReportingService {
 
     private record Context(UUID companyId, String scope, String where, MapSqlParameterSource params,
                            int page, int size, LocalDate from, LocalDate to) {}
+    private record ReportQuery(Context context, String sql, String order) {}
 }

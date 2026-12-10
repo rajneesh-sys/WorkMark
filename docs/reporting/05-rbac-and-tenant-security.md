@@ -2,6 +2,8 @@
 
 Approved role boundaries apply. Existing authority is `CurrentUser`, `CurrentTenant` and `EmployeeAccessPolicy`, not client-provided IDs. Role checks and row scoping are separate mandatory controls.
 
+Exports capture the initially filtered authorized employee scope in a repeatable-read snapshot and revalidate it, the JWT, account, company, role and filters before delivery. A reduced or unverifiable scope rejects the whole file; newly authorized employees are not added. The captured scope is conservative: it can include employees without matching fact rows, so unrelated scope loss or more than the configured scope cap can reject an otherwise small report. Checks are set-based. Changes after the final check cannot recall delivered bytes; changes reversed between checks may not be detected.
+
 ## Approved decision: inactive attendance records
 
 The approved requirement includes relevant historical attendance for inactive employees, including currently authorized direct reports. Existing [AttendanceService](../../src/main/java/com/workmark/attendance/service/AttendanceService.java) calls `activeEmployee(..., false)` for employee-specific attendance and monthly summary reads and rejects INACTIVE employees with 409. It is an additional service-level read restriction beyond [EmployeeAccessPolicy](../../src/main/java/com/workmark/employee/service/EmployeeAccessPolicy.java); daily attendance listings have different behavior. A new endpoint that returns those rows could therefore disclose data that the existing employee-specific read path rejects, even if tenant and current-manager predicates remain intact.

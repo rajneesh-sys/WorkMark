@@ -9,8 +9,8 @@ Phase 2 subsequently authorized upcoming leave, pending leave, and supported dis
 * Current active workforce counts exclude INACTIVE employees; total, active and inactive are reported separately. Historical attendance and leave reports include relevant records for inactive employees, without inferring their historical status or exit date. This is a distinct reporting policy; operational attendance reads remain unchanged, as described in [RBAC](05-rbac-and-tenant-security.md).
 * Managers see only currently authorized direct reports, never former or indirect reports; filters cannot expand scope. Employees are limited to self; Super Admin receives no unrestricted sensitive reporting access. Existing company/account restrictions remain in force.
 * Use current department attribution when reliable historical data is unavailable and disclose it in API metadata and frontend integration guidance; true historical attribution is deferred.
-* Validated configurable proposed defaults: 366 inclusive days, default page 20, maximum page 100, maximum synchronous CSV 50,000 rows, maximum synchronous XLSX 25,000 rows and export audit retention 365 days. Performance validation is a release gate. Export limits and retention are for the later export phase; no automatic destructive retention cleanup without review.
-* Exports and export audit are not part of Phase 2; they require later approval and applicable data-quality/security decisions.
+* Validated configurable defaults: 366 inclusive days, default page 20, maximum page 100, maximum synchronous CSV 50,000 rows, maximum synchronous XLSX 25,000 rows and export audit retention 365 days. Performance validation is a release gate; no automatic destructive retention cleanup without review.
+* Phase 3 authorizes the audited CSV/XLSX exports described in the [contract](04-api-contract.md). Limits are configurable but require production-like capacity validation. Audit retention is a policy setting, not automatic cleanup.
 
 | Capability | Proposal | Availability and caveat |
 |---|---|---|

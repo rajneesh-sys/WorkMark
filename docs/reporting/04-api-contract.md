@@ -1,4 +1,4 @@
-# Reporting API: Phases 1 and 2
+# Reporting API: Phases 1–3
 
 The nine read-only endpoints below are implemented under `/api/v1/reporting`. See also [OpenAPI](openapi.yaml). Existing APIs are unchanged. Authenticate with Bearer JWT; company ID is derived only from the principal. Company Admin and HR see company data, managers see current direct reports, employees see themselves where permitted, and Super Admin is denied. Historical data of inactive employees is available to authorized reporting users, unlike existing employee-specific attendance reads.
 
@@ -48,4 +48,39 @@ Attendance counts are stored statuses, not inferred absences. Minutes are elapse
 
 Show request and unique-employee counts as separate dashboard values. Display unknown age as unavailable, never zero; show an empty state for an empty page and handle 400 validation, 401 authentication, 403 role denial and 404 inaccessible filters. Hide the pending queue from employees and all reporting from Super Admin. Display current department attribution and current employment status as such, including for historical data. Date-only leave periods use inclusive business dates; only today's boundary uses current company timezone. Do not claim approval is possible until the operational action succeeds. Pagination totals can change between requests.
 
-New balance/utilization/turnaround reports, CSV/XLSX exports, export audit and payroll/schedule-based metrics are **not implemented**. Existing operational balance endpoints remain. Proposed later export defaults are 50,000 CSV rows, 25,000 XLSX rows, and 365-day audit retention, subject to performance validation and further approval. Oversized exports must be rejected with guidance to narrow filters; automatic destructive audit cleanup requires review.
+New balance/utilization/turnaround reports and payroll/schedule-based metrics are **not implemented**. Existing operational balance endpoints remain.
+
+## CSV and XLSX exports
+
+`GET /api/v1/reporting/exports/{reportType}?format=csv|xlsx` returns a file rather than an `ApiResponse`. Example: `/api/v1/reporting/exports/attendance-records?format=csv&from=2026-01-01&to=2026-01-31`. The `Content-Disposition` filename is fixed by report type and `X-Export-Request-Id` correlates audit events. Responses are `no-store`; allowed CORS origins can read both headers. `page`, `size`, `groupBy`, unknown, repeated and irrelevant parameters are rejected. Common `departmentId`, `employeeId`, `employmentStatus` filters and existing scoped 404 rules apply.
+
+| Report type | Additional filters | Rows |
+|---|---|---|
+| `workforce-summary` | None | Current department distribution; metadata contains total, active and inactive counts. Staff and managers only. |
+| `employee-directory` | `search`, `sort` | Employee ID/code/name, current department ID, designation, joining date and current employment status. Staff and managers only. Sort fields: `employeeCode`, `firstName`, `lastName`, `designation`, `joiningDate`, `status`, `id`; default `lastName,asc`. |
+| `joining-trend` | `from`, `to` | Month and current joining-date count; staff and managers only. |
+| `attendance-records` | `from`, `to`, `attendanceStatus`, `sort` | Same columns and sort allowlist as attendance records. Use `employeeId` for an employee report. |
+| `attendance-monthly` | `from`, `to`, `attendanceStatus` | Recorded attendance grouped by month; no schedule-derived rates. |
+| `leave-requests` | `from`, `to`, `leaveType`, `sort` | Same columns and sort allowlist as leave requests; no reasons. |
+| `leave-employees` | `from`, `to`, `leaveType` | Employee ID and overlapping request count. |
+| `leave-upcoming` | `from`, `to`, `leaveType`, `sort` | Same upcoming rows and sort allowlist; metadata includes `requestCount` and distinct `employeeCount`. |
+| `leave-pending` | `leaveType`, `sort` | Same pending rows and sort allowlist; metadata includes `pendingRequestCount`, `activeEmployeeRequestCount`, `unknownSubmissionCount`. Staff and managers only. |
+
+Dates are inclusive, and the same maximum date range and current-status/department caveats apply as for JSON reports. Both formats start with metadata key/value rows, a blank row, then the header and data. Metadata includes `reportType`, `generatedAt`, `timeZoneId`, `scope`, current attribution/status, applied filters, and a reminder that unknown values are blank. Null cells are blank. CSV is UTF-8 with standard escaping; text that could be interpreted as a spreadsheet formula is prefixed with an apostrophe. XLSX uses string cells for text, not formulas. Clients must treat the file and its filter metadata as sensitive.
+
+The following validated Spring properties control process-local resources:
+
+| Property `app.reporting.export.*` | Default |
+|---|---:|
+| `max-csv-rows` | 50,000 |
+| `max-excel-rows` | 25,000 |
+| `max-scope-employees` | 50,000 |
+| `max-bytes` | 8,388,608 |
+| `max-concurrent-per-tenant` | 2 |
+| `max-concurrent-global` | 2 |
+| `query-timeout-seconds` | 30 |
+| `audit-retention-days` | 365 |
+
+Limits apply to actual generated rows and bytes; the scope cap applies to all initially scoped employees, even when few contribute rows. On 413 narrow filters. A 429 means process-local capacity is busy; clients may retry later. 400/401/403/404 retain their reporting meanings; authorization changes can produce 403 and internal generation or verification failures can produce 503. If delivery has started, a disconnect or later audit failure may yield a partial file instead of a JSON error; clients must treat it as failed and retry deliberately. Concurrency limits are per application process, not global across replicas. Defaults are not production capacity guarantees.
+
+V18 stores append-only audit events, not files, tokens, reasons or filter values. Retention is configured but no automatic cleanup runs. Successful server completion is not proof of client receipt. The frontend should gate buttons by the same role as the listing, download the binary response, handle empty files and errors, display current attribution/status, and never describe attendance as payroll-ready or pending visibility as approval authority.

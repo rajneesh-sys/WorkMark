@@ -35,6 +35,56 @@ class MigrationTenantIntegrityTest {
     }
 
     @Test
+    void populatedV17UpgradeAddsImmutableTenantScopedExportAudit() {
+        String schema = "export_upgrade";
+        Flyway old = Flyway.configure().dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+                .schemas(schema).target(MigrationVersion.fromVersion("17")).load();
+        old.migrate();
+        String jdbcUrl = POSTGRES.getJdbcUrl();
+        jdbcUrl += (jdbcUrl.contains("?") ? "&" : "?") + "currentSchema=" + schema;
+        DriverManagerDataSource dataSource = new DriverManagerDataSource(
+                jdbcUrl, POSTGRES.getUsername(), POSTGRES.getPassword());
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        UUID company = UUID.randomUUID();
+        UUID actor = UUID.randomUUID();
+        jdbc.update("""
+                insert into export_upgrade.companies(id, company_name, email, status, created_at, updated_at)
+                values (?, 'Company', ?, 'ACTIVE', now(), now())
+                """, company, company + "@example.test");
+        jdbc.update("""
+                insert into export_upgrade.user_accounts(id, company_id, display_name, email, password_hash,
+                    role, active, token_version, created_at, updated_at)
+                values (?, ?, 'Actor', ?, 'hash', 'HR', true, 0, now(), now())
+                """, actor, company, actor + "@example.test");
+        Flyway upgraded = Flyway.configure()
+                .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+                .schemas(schema).load();
+        upgraded.migrate();
+        assertEquals(MigrationVersion.fromVersion("18"), upgraded.info().current().getVersion());
+        UUID event = UUID.randomUUID();
+        jdbc.update("""
+                insert into export_upgrade.report_export_audit_events(id, request_id, company_id, actor_id, actor_role,
+                    report_type, export_format, event_type, event_at)
+                values (?, ?, ?, ?, 'HR', 'attendance-records', 'CSV', 'REQUESTED', now())
+                """, event, UUID.randomUUID(), company, actor);
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc.update(
+                "delete from export_upgrade.report_export_audit_events where id = ?", event));
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc.update(
+                "update export_upgrade.report_export_audit_events set row_count = 1 where id = ?", event));
+        UUID foreignCompany = UUID.randomUUID();
+        jdbc.update("""
+                insert into export_upgrade.companies(id, company_name, email, status, created_at, updated_at)
+                values (?, 'Other', ?, 'ACTIVE', now(), now())
+                """, foreignCompany, foreignCompany + "@example.test");
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc.update("""
+                insert into export_upgrade.report_export_audit_events(id, request_id, company_id, actor_id, actor_role,
+                    report_type, export_format, event_type, event_at)
+                values (?, ?, ?, ?, 'HR', 'attendance-records', 'CSV', 'REQUESTED', now())
+                """, UUID.randomUUID(), UUID.randomUUID(), foreignCompany, actor));
+        assertEquals(2, jdbc.queryForObject("select count(*) from export_upgrade.companies", Integer.class));
+    }
+
+    @Test
     void leaveApproverConstraintIsTenantScopedAndAllowsNull() {
         Flyway existingDatabase = Flyway.configure()
                 .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())

@@ -1,5 +1,7 @@
 # Metric definitions
 
+Phase 3 exports reuse the corresponding scoped queries and metrics below; they do not introduce new business calculations. Export metadata exposes current attribution/status and, for upcoming and pending leave, the corresponding request/person or pending coverage totals. CSV blank cells and XLSX empty cells represent unknown values, not zero.
+
 ## Phase 2 data-quality audit
 
 This audit is based on repository schema and write paths, not a production-data quality inspection. All counts below use tenant and current direct-report/self scope; employee status and department/manager assignment are current. Leave periods are inclusive `DATE` values, not timestamp-derived days; company timezone defines the local current date and submission timestamps are instants. Current `PENDING`/`APPROVED` status is not an as-of reconstruction. `number_of_days` is a request-level decimal; current submission code counts inclusive calendar days and has no half-day input. Legacy fractional values and multi-day requests are not apportioned to partial ranges. Rejected/cancelled requests are excluded from upcoming and pending cohorts.
