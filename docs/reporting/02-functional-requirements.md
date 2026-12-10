@@ -2,13 +2,15 @@
 
 The business decisions supplied on 2026-12-10 conditionally approve Phase 0 and authorize Phase 1 only, subject to resolving significant security conflicts. Scope is the authenticated tenant and authorized employees; filters only narrow that scope. See [metrics](07-metric-definitions.md) for precise semantics.
 
+Phase 2 subsequently authorized upcoming leave, pending leave, and supported distributions. Upcoming defaults to currently active employees; an explicit `employmentStatus=INACTIVE` requests the inactive cohort and must not be presented as workforce availability. Pending reports are restricted to current approver scopes; visibility and active status do not guarantee approval. Balances, utilization and turnaround are deferred because legacy coverage and business semantics are unverified.
+
 ## Approved decisions
 
 * Current active workforce counts exclude INACTIVE employees; total, active and inactive are reported separately. Historical attendance and leave reports include relevant records for inactive employees, without inferring their historical status or exit date. This is a distinct reporting policy; operational attendance reads remain unchanged, as described in [RBAC](05-rbac-and-tenant-security.md).
 * Managers see only currently authorized direct reports, never former or indirect reports; filters cannot expand scope. Employees are limited to self; Super Admin receives no unrestricted sensitive reporting access. Existing company/account restrictions remain in force.
 * Use current department attribution when reliable historical data is unavailable and disclose it in API metadata and frontend integration guidance; true historical attribution is deferred.
 * Validated configurable proposed defaults: 366 inclusive days, default page 20, maximum page 100, maximum synchronous CSV 50,000 rows, maximum synchronous XLSX 25,000 rows and export audit retention 365 days. Performance validation is a release gate. Export limits and retention are for the later export phase; no automatic destructive retention cleanup without review.
-* Exports, audit, upcoming leave, balances and turnaround are not part of the approved Phase 1 implementation plan. They require their later phase and applicable data-quality/security decisions.
+* Exports and export audit are not part of Phase 2; they require later approval and applicable data-quality/security decisions.
 
 | Capability | Proposal | Availability and caveat |
 |---|---|---|
@@ -22,9 +24,9 @@ The business decisions supplied on 2026-12-10 conditionally approve Phase 0 and 
 | Attendance %, absenteeism, inferred missing check-in | Defer | Requires effective schedules, holidays, leave, eligibility and agreed denominator/policy. Never infer unexcused absence from no row. |
 | Leave status/type/trend, employee/department | Current requests overlapping range, grouped by current status/type/current department; counts are request counts | Feasible; status reflects query time, not historical status. Trend buckets by start date, with an explicit range mode. |
 | Upcoming approved leave | Currently approved requests overlapping today onward in requested bounded range | Feasible; includes already-started leave still in range if explicitly stated. |
-| Balance | Ledger aggregate at one timestamp, per visible employee and paid type | Feasible if coverage disclosed; preserve existing ledger semantics, don't assume completeness. |
+| Balance | Reuse existing operational ledger endpoint | New reports deferred: completeness is unverified. |
 | Utilization | Defer percentage | No agreed denominator, allocation/expiration history completeness or payroll policy; avoid interpreting current balance as accrued entitlement. |
-| Turnaround | Submission-to-first approval/rejection on matching immutable history pairs, with coverage | Feasible only for pairs with complete, valid history. Exclude missing/ambiguous pairs and disclose counts. |
+| Turnaround | Decision-event duration | Deferred until historical event coverage and event-selection policy are validated. |
 | CSV/XLSX exports | Daily/monthly/employee attendance, leave and minimal employee directory | Proposed after shared authorization and durable audit. No payroll-ready label; no raw reasons, comments, email, phone or actor identities by default. |
 
 ## Common requirements

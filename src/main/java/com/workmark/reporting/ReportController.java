@@ -49,7 +49,7 @@ public class ReportController {
     }
 
     @GetMapping("/leave/summary")
-    @Operation(summary = "Leave request counts by current status, type, department, or start month")
+    @Operation(summary = "Leave request counts by current status, type, department, employee, or start month")
     public ApiResponse<ReportModels.PagedReport> leaveSummary(@RequestParam MultiValueMap<String, String> params) {
         return ApiResponse.ok("Leave summary", reports.report("leave-summary", tenant.companyId(), tenant.user(), params));
     }
@@ -58,5 +58,31 @@ public class ReportController {
     @Operation(summary = "Leave requests for authorized employees")
     public ApiResponse<ReportModels.PagedReport> leaveRequests(@RequestParam MultiValueMap<String, String> params) {
         return ApiResponse.ok("Leave requests", reports.report("leave-requests", tenant.companyId(), tenant.user(), params));
+    }
+
+    @GetMapping("/leave/upcoming")
+    @Operation(summary = "Upcoming approved leave for authorized employees",
+            description = "Requires inclusive from and to dates. Optional departmentId, employeeId, employmentStatus, "
+                    + "leaveType, page, size and sort. Defaults to active employees; dates use the company-local day. "
+                    + "Sort fields: startDate, endDate, employeeId, id; format field,asc|desc.")
+    public ApiResponse<ReportModels.UpcomingReport> upcoming(@RequestParam MultiValueMap<String, String> params) {
+        return ApiResponse.ok("Upcoming leave", reports.upcoming(tenant.companyId(), tenant.user(), params));
+    }
+
+    @GetMapping("/leave/pending")
+    @Operation(summary = "Pending leave in the current approver's scope; approval checks still apply",
+            description = "Company Admin, HR and current direct-report managers only. Optional departmentId, "
+                    + "employeeId, employmentStatus, leaveType, page, size and sort. Sort fields: submittedAt, "
+                    + "employeeId, startDate, id; format field,asc|desc. Missing submission history yields null age.")
+    public ApiResponse<ReportModels.PendingReport> pending(@RequestParam MultiValueMap<String, String> params) {
+        return ApiResponse.ok("Pending leave", reports.pending(tenant.companyId(), tenant.user(), params));
+    }
+
+    @GetMapping("/leave/pending/summary")
+    @Operation(summary = "Pending leave counts by current department or leave type",
+            description = "Company Admin, HR and current direct-report managers only. Requires groupBy=department|type; "
+                    + "optional departmentId, employeeId, employmentStatus, leaveType, page and size.")
+    public ApiResponse<ReportModels.PagedReport> pendingSummary(@RequestParam MultiValueMap<String, String> params) {
+        return ApiResponse.ok("Pending leave summary", reports.pendingSummary(tenant.companyId(), tenant.user(), params));
     }
 }

@@ -10,15 +10,19 @@ The user explicitly authorizes new read-only reporting endpoints to expose relev
 
 | Operation | Company admin / HR | Manager | Employee | Super Admin |
 |---|---|---|---|---|
-| Workforce summary, distribution, joining, on-leave, pending | Company | Current direct reports | Deny; no approver queue | Deny |
+| Workforce summary, distribution, joining, pending | Company | Current direct reports | Deny; no approver queue | Deny |
+| Upcoming approved leave | Company | Current direct reports | Self only | Deny |
 | Attendance/leave records and summaries | Company | Current direct reports | Self only | Deny |
-| Employee/department grouping | Company | Current direct reports only | Deny | Deny |
+| Department grouping | Company | Current direct reports only | Deny | Deny |
+| Employee leave grouping | Company | Current direct reports only | Self only | Deny |
 | Balances | Company | Current direct reports, pending business approval | Self, pending business approval | Deny |
 | Turnaround | Company | Current direct reports | Deny | Deny |
 | Attendance/leave export | Same rows as corresponding listing | Same | Self | Deny |
 | Directory export | Company | Current direct reports | Deny | Deny |
 
 No automatic manager self inclusion: current shared policy tests direct-report relation, not the manager's own employee ID. Employee self-service for managers would require an explicit separate authorization decision. Current-manager membership controls access to historical rows, so reassignment immediately changes future access; no recursive subordinate access. Unlinked employee/manager principals fail closed. For an explicit ID, apply the same scoped lookup and generic not-found behavior for inaccessible and nonexistent records. Do not echo filter IDs in errors. Super Admin has platform-level company administration but no default sensitive reporting role, even if a future principal were erroneously tenant-linked.
+
+Pending reports are available only to Company Admin, HR and managers and include only their existing operational approver scope. `pendingRequestCount` counts that scoped team queue; `activeEmployeeRequestCount` is its subset for currently active employees, a necessary condition for approval, not a promise of eligibility. Rejection, balances, policies and concurrent state are governed by the unchanged operational workflow. Employee self-service never grants access to the pending approval queue. Upcoming defaults to active employees; an explicit inactive filter is a current-status cohort, not a historical status reconstruction or availability claim.
 
 ## Defense in depth
 

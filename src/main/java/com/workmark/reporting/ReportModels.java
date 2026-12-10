@@ -14,4 +14,8 @@ public final class ReportModels {
     public record PagedReport(Metadata metadata, PageResponse<Map<String, Object>> page) {}
     public record WorkforceReport(Metadata metadata, long total, long active, long inactive,
                                   PageResponse<Map<String, Object>> departments) {}
+    public record UpcomingReport(Metadata metadata, long requestCount, long employeeCount,
+                                 PageResponse<Map<String, Object>> page) {}
+    public record PendingReport(Metadata metadata, long pendingRequestCount, long activeEmployeeRequestCount,
+                                long unknownSubmissionCount, PageResponse<Map<String, Object>> page) {}
 }

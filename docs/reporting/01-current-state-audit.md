@@ -2,6 +2,8 @@
 
 Status: Phase 0 conditionally approved; Phase 1 pre-implementation verification, 2026-12-10. No application changes, live database inspection, production access, load tests, or deployments were performed. Findings are based on the checked-out repository and ephemeral test databases, not a claim about the deployed revision or production data. Inventory covered tracked files, all module and migration names, configuration, build, static OpenAPI, relevant implementation and tests; unrelated authentication internals were not exhaustively reviewed. This is not a penetration test.
 
+Phase 2 follow-up: the data-quality findings and implemented leave cohorts are in [metric definitions](07-metric-definitions.md). No live data was inspected; legacy submission-history and leave-ledger completeness remain unverified. V17 remains the latest migration in this checkout.
+
 ## Architecture and existing capabilities
 
 WorkMark is a Java 21 / Spring Boot 3.5.6 Gradle modular monolith with JPA, PostgreSQL, Flyway, Spring Security, JWT and springdoc ([build](../../build.gradle.kts)). Domain packages are attendance, auth, company, department, employee and leave; common response, exceptions and security are shared. Schema validation is enabled, Open Session in View is disabled, Hibernate JDBC is UTC, and Flyway runs on startup ([configuration](../../src/main/resources/application.yml)).

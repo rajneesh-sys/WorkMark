@@ -2,9 +2,35 @@
 
 Phase 1 pre-implementation baseline, 2026-12-10: `.\gradlew.bat test --no-daemon --rerun-tasks` succeeded on Java 21 with Docker available: 188 tests across 30 suites, 0 failures, 0 errors and 0 skipped. The suite includes PostgreSQL Testcontainers migration and leave concurrency tests. No reporting tests exist yet; the baseline does not prove the proposed module is secure or correct. No application code was changed.
 
-The reporting integration suite exercises PostgreSQL with real JWTs: inactive attendance for admin/HR/current manager, operational read rejection, tenant and manager scoping, reassignment, department filters, self isolation, deactivation, company suspension/archive, pagination/filter limits, leave summaries, joining and empty data. More exhaustive performance, temporal anomaly and export tests remain release/future-phase gates. Existing global exception handling returns 500 for an unsupported POST rather than 405; the reporting test verifies that no attendance mutation occurs. This pre-existing behavior was not changed to preserve existing API contracts.
+The reporting integration suite exercises PostgreSQL with real JWTs: inactive attendance for admin/HR/current manager, operational read rejection, tenant and manager scoping, reassignment, department filters, self isolation, deactivation, company suspension/archive, pagination/filter limits, leave summaries, joining and empty data. More exhaustive performance, temporal anomaly and export tests remain release/future-phase gates. The catch-all exception handler previously intercepted Spring MVC's `HttpRequestMethodNotSupportedException` and returned 500. A specific handler now returns 405 with a generic envelope and `Allow`; authentication remains ahead of MVC dispatch and supported methods retain method-level authorization. Unsupported methods do not select a controller method, so method-level authorization annotations do not run for them.
 
 Final Phase 1 regression: `.\gradlew.bat test --no-daemon --rerun-tasks` passed 197 tests across 32 suites, with 0 failures, 0 errors and 0 skips. This includes 8 PostgreSQL reporting integration tests and 1 reporting configuration unit test. The static OpenAPI YAML parsed successfully with the existing SnakeYAML dependency; this is a syntax check, not a full contract conformance test. No production-like query benchmarks were run.
+
+Phase 1 remediation regression: the same command passed **199 tests**, 0 failures, 0 errors and 0 skips in 32 suites. An authenticated unsupported method now changes from 500 to 405 intentionally; unauthenticated requests are still rejected at the security filter, and role restrictions on supported methods are unchanged. This exposes standard `Allow` method metadata to authenticated callers even when a supported method would fail method-level authorization; no controller operation is invoked.
+
+Phase 2 final regression: `.\gradlew.bat test --no-daemon --rerun-tasks` passed **202 tests**, 0 failures, 0 errors and 0 skips across 32 suites, including 13 reporting PostgreSQL integration tests. An earlier Phase 2 full run had 202 tests with one failure caused by two test methods inserting a database-enforced singleton Super Admin; the fixture was corrected and the entire suite rerun. The static reporting OpenAPI was parsed with the existing SnakeYAML dependency and checked for all nine paths; this is not a full schema/conformance test. The Spring-generated OpenAPI describes new parameters in operation descriptions; the static contract provides their structured definitions.
+
+## Phase 1 test-to-requirement matrix
+
+| Requirement | Evidence in `ReportingIntegrationTest` / other tests | Remaining gap |
+|---|---|---|
+| Tenant isolation and current direct reports | `countsAndExplicitFiltersNeverExpandTenantOrManagerScope`, `leaveAggregatesAndDetailsRespectSelfAndTenantScope`, `departmentFiltersAndHistoricalGroupsStayWithinDirectReports` | More combinations of status, department and reassignment should remain regression gates. |
+| Inactive historical records vs operational restriction | `staffAndCurrentManagerCanReportInactiveHistoryButOperationalReadStillRejectsIt` | Historical status is not reconstructible. |
+| Self, Super Admin, deactivation, tenant suspension/archive | `leaveAggregatesAndDetailsRespectSelfAndTenantScope`, `superAdminCannotAccessReportsAndEmployeeDeactivationRevokesAccess`, `suspensionAndAccountRevocationStillRejectTokens` | Further role/filter combinations are useful. |
+| Date ranges, filters, empty data, pages and sorts | `validatesLimitsAndDeniesUnauthorizedAndWriteRequests`, `filtersAndPageTotalsAreConsistentAcrossPagesAndDateLimitIsInclusive`, `leaveAndJoiningAggregationsUseScopedCurrentAttributesAndStablePages` | Production-size pages and plans not measured. |
+| Configuration validation | `ReportingPropertiesTest` | Production configuration and capacity must be reviewed. |
+| Read-only and HTTP method precedence | `unsupportedMethodsRespectAuthenticationAndSupportedMethodsStillEnforceRoles`, `validatesLimitsAndDeniesUnauthorizedAndWriteRequests` | Unsupported methods cannot invoke method-level role checks because no handler is selected. |
+| Attendance timezones/corrections and leave rules | Existing `AttendanceServiceTest`, `LeaveServiceTest`, `LeaveLedgerConcurrencyIntegrationTest` | These do not alone establish report calculation coverage. |
+
+## Phase 2 coverage
+
+| Requirement | Evidence | Remaining gap |
+|---|---|---|
+| Overlap, ongoing leave, company-local date, request vs distinct-person counts, active default, fractional stored duration | `upcomingUsesCompanyLocalDayAndCountsRequestsSeparatelyFromPeople` | No half-day placement exists; no production-data audit. |
+| Pending age, unknown/duplicate/malformed/future history, active subset, type/department counts and employee grouping | `pendingAgeRejectsMissingAmbiguousMalformedAndFutureSubmissionHistory` | Legacy event coverage remains unmeasured; approval turnaround and balance reporting deferred. |
+| Self, current direct reports, reassignment, foreign employees, HR/admin, Super Admin, unauthorized department, archived/suspended company | `newLeaveEndpointsEnforceRolesFiltersAndValidation`, `pendingAgeRejectsMissingAmbiguousMalformedAndFutureSubmissionHistory`, `superAdminCannotAccessReportsAndEmployeeDeactivationRevokesAccess` | Additional tenant/role combinations and independent security review remain release gates. |
+| Limits, empty cohorts, pagination, sorting and unknown ages | `newLeaveEndpointsEnforceRolesFiltersAndValidation`, `pendingAgeRejectsMissingAmbiguousMalformedAndFutureSubmissionHistory`, `upcomingUsesCompanyLocalDayAndCountsRequestsSeparatelyFromPeople` | Cross-request concurrent changes can shift pages; no production-size concurrent benchmark. |
+| Query plans | Isolated synthetic PostgreSQL 17 plans documented in [technical design](03-technical-design.md) | Single warm runs, not endpoint timings or production-like workload; no performance acceptance thresholds established. |
 
 ## Mandatory test layers
 

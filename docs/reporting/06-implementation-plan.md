@@ -1,6 +1,6 @@
 # Proposed implementation phases and release gates
 
-Phase 0 is conditionally approved and Phase 1 is authorized. The reporting-specific inactive-record decision is recorded in [RBAC](05-rbac-and-tenant-security.md). Phases 2-4 need separate approval. Do not deploy, modify Azure, push or merge without separate explicit approval.
+Phase 0 is conditionally approved, Phase 1 conditionally accepted and Phase 2 authorized. The reporting-specific inactive-record decision is recorded in [RBAC](05-rbac-and-tenant-security.md). Phases 3-4 need separate approval. Do not deploy, modify Azure, push or merge without separate explicit approval.
 
 ## Phase 1: bounded read-only reporting foundation
 
@@ -8,7 +8,7 @@ Implement security-derived scoped relation, typed validation, scalar/group proje
 
 ## Phase 2: leave coverage and data quality
 
-Add scoped balances, pending/upcoming and decision turnaround only after validating representative legacy data and event coverage. Reuse ledger semantics, clearly distinguish missing history, no unpaid balance, no denominator fabrication. Confirm data-quality handling and aggregate role policy. Gate: transition/legacy fixtures, anomaly/coverage, overlap, DST and balance agreement with operational APIs; reviewed query plans and cost.
+Implemented scoped upcoming and pending cohorts, pending age with unknown-history coverage, current-department/type groupings and employee-grouped leave summary. Existing status/type/department/start-month reports are reused. New balance, utilization and turnaround reports are deferred pending validated legacy coverage and business definitions; existing ledger APIs are unchanged. Synthetic plans and focused PostgreSQL tests are documented, but production-like performance, event coverage and full security review remain release gates.
 
 ## Phase 3: audited, bounded exports
 

@@ -13,6 +13,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.MultiValueMap;
 
@@ -20,6 +21,9 @@ import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -134,23 +138,17 @@ public class ReportingService {
                         "status", "\"status\"", "id", "\"id\""), "attendanceDate");
             }
         } else {
-            String from = """
-                    from leave_requests l join employees e on e.id = l.employee_id and e.company_id = l.company_id
-                    left join departments d on d.id = e.department_id and d.company_id = e.company_id
-                    """ + c.where;
+            String from = leaveFrom(c);
             from += "startMonth".equals(group)
                     ? " and l.start_date between :fromDate and :toDate"
                     : " and l.start_date <= :toDate and l.end_date >= :fromDate";
-            String type = enumValue(input, "leaveType", LeaveType.class);
-            if (type != null) {
-                from += " and l.leave_type = :leaveType";
-                c.params.addValue("leaveType", type);
-            }
+            from += leaveTypeFilter(input, c);
             if (summary) {
                 String key = switch (group) {
                     case "status" -> "l.status";
                     case "type" -> "l.leave_type";
                     case "department" -> "e.department_id::text";
+                    case "employee" -> "e.id::text";
                     case "startMonth" -> "to_char(l.start_date, 'YYYY-MM')";
                     default -> throw bad("Invalid groupBy");
                 };
@@ -159,16 +157,113 @@ public class ReportingService {
                         + " as \"departmentName\", count(*) as \"requestCount\" " + from + " group by 1, 2";
                 order = " order by \"key\" nulls last";
             } else {
-                sql = """
-                        select l.id as "id", e.id as "employeeId", e.employee_code as "employeeCode",
-                               l.leave_type as "leaveType", l.start_date as "startDate", l.end_date as "endDate",
-                               l.number_of_days as "numberOfDays", l.status as "status", e.status as "employmentStatus"
-                        """ + from;
+                sql = leaveRows() + from;
                 order = order(input, Map.of("startDate", "\"startDate\"", "endDate", "\"endDate\"",
                         "employeeId", "\"employeeId\"", "status", "\"status\"", "id", "\"id\""), "startDate");
             }
         }
         return new ReportModels.PagedReport(metadata(c), page(sql, order, c));
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ReportModels.UpcomingReport upcoming(UUID companyId, CurrentUser user,
+                                                MultiValueMap<String, String> input) {
+        Context c = context(companyId, user, input, Set.of("from", "to", "leaveType", "sort"), true, false);
+        Instant now = clock.instant();
+        ZoneId zone = timeZones.zoneFor(companyId);
+        LocalDate today = LocalDate.ofInstant(now, zone);
+        c.params.addValue("today", Date.valueOf(today));
+        String from = leaveFrom(c) + leaveTypeFilter(input, c)
+                + " and l.status = 'APPROVED' and l.start_date <= :toDate"
+                + " and l.end_date >= :fromDate and l.end_date >= :today"
+                + " and cast(:toDate as date) >= cast(:today as date)";
+        if (!input.containsKey("employmentStatus")) from += " and e.status = 'ACTIVE'";
+        String ordering = order(input, Map.of("startDate", "\"startDate\"", "endDate", "\"endDate\"",
+                "employeeId", "\"employeeId\"", "id", "\"id\""), "startDate");
+        Map<String, Object> counts = jdbc.queryForMap(
+                "select count(*) as requests, count(distinct e.id) as employees " + from, c.params);
+        String sql = leaveRows() + from;
+        return new ReportModels.UpcomingReport(metadata(c, now, zone), number(counts, "requests"),
+                number(counts, "employees"), page(sql, ordering, c));
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ReportModels.PendingReport pending(UUID companyId, CurrentUser user,
+                                              MultiValueMap<String, String> input) {
+        Context c = context(companyId, user, input, Set.of("leaveType", "sort"), false, true);
+        Instant now = clock.instant();
+        ZoneId zone = timeZones.zoneFor(companyId);
+        c.params.addValue("capturedNow", now.atOffset(ZoneOffset.UTC));
+        String from = leaveJoins() + """
+                left join lateral (
+                    select count(*) as submitted_count,
+                           count(*) filter (where previous_status is null and new_status = 'PENDING') as valid_count,
+                           min(action_at) as submitted_at
+                    from leave_status_history h
+                    where h.company_id = l.company_id and h.leave_request_id = l.id and h.action = 'SUBMITTED'
+                ) h on true
+                """ + c.where + leaveTypeFilter(input, c) + " and l.status = 'PENDING'";
+        String valid = "h.submitted_count = 1 and h.valid_count = 1 and h.submitted_at <= :capturedNow";
+        String ordering = order(input, Map.of("submittedAt", "\"submittedAt\"", "employeeId", "\"employeeId\"",
+                "startDate", "\"startDate\"", "id", "\"id\""), "submittedAt");
+        Map<String, Object> counts = jdbc.queryForMap("""
+                select count(*) as total,
+                       count(*) filter (where e.status = 'ACTIVE') as active,
+                       count(*) filter (where not (
+                """ + valid + ")) as unknown " + from, c.params);
+        String sql = """
+                select l.id as "id", e.id as "employeeId", e.employee_code as "employeeCode",
+                       l.leave_type as "leaveType", l.start_date as "startDate", l.end_date as "endDate",
+                       l.number_of_days as "numberOfDays", e.status as "employmentStatus",
+                """ + " case when " + valid + " then h.submitted_at end as \"submittedAt\", "
+                + " case when " + valid
+                + " then floor(extract(epoch from (:capturedNow - h.submitted_at)) / 60)::bigint end as \"ageMinutes\", "
+                + " (e.status = 'ACTIVE') as \"activeEmployee\" " + from;
+        return new ReportModels.PendingReport(metadata(c, now, zone), number(counts, "total"),
+                number(counts, "active"), number(counts, "unknown"), page(sql, ordering, c));
+    }
+
+    @Transactional(readOnly = true)
+    public ReportModels.PagedReport pendingSummary(UUID companyId, CurrentUser user,
+                                                    MultiValueMap<String, String> input) {
+        Context c = context(companyId, user, input, Set.of("leaveType", "groupBy"), false, true);
+        String group = single(input, "groupBy", "");
+        String key = switch (group) {
+            case "department" -> "e.department_id::text";
+            case "type" -> "l.leave_type";
+            default -> throw bad("Invalid groupBy");
+        };
+        String sql = "select " + key + " as \"key\", "
+                + ("department".equals(group) ? "d.department_name" : "null::text")
+                + " as \"departmentName\", count(*) as \"requestCount\" "
+                + leaveFrom(c) + leaveTypeFilter(input, c) + " and l.status = 'PENDING' group by 1, 2";
+        return new ReportModels.PagedReport(metadata(c), page(sql, " order by \"key\" nulls last", c));
+    }
+
+    private String leaveJoins() {
+        return """
+                from leave_requests l join employees e on e.id = l.employee_id and e.company_id = l.company_id
+                left join departments d on d.id = e.department_id and d.company_id = e.company_id
+                """;
+    }
+
+    private String leaveFrom(Context c) {
+        return leaveJoins() + c.where;
+    }
+
+    private String leaveTypeFilter(MultiValueMap<String, String> input, Context c) {
+        String type = enumValue(input, "leaveType", LeaveType.class);
+        if (type == null) return "";
+        c.params.addValue("leaveType", type);
+        return " and l.leave_type = :leaveType";
+    }
+
+    private String leaveRows() {
+        return """
+                select l.id as "id", e.id as "employeeId", e.employee_code as "employeeCode",
+                       l.leave_type as "leaveType", l.start_date as "startDate", l.end_date as "endDate",
+                       l.number_of_days as "numberOfDays", l.status as "status", e.status as "employmentStatus"
+                """;
     }
 
     private Context context(UUID companyId, CurrentUser user, MultiValueMap<String, String> input,
@@ -251,6 +346,10 @@ public class ReportingService {
                 c.scope, "CURRENT", c.from, c.to);
     }
 
+    private ReportModels.Metadata metadata(Context c, Instant now, ZoneId zone) {
+        return new ReportModels.Metadata(now, zone.getId(), c.scope, "CURRENT", c.from, c.to);
+    }
+
     private PageResponse<Map<String, Object>> page(String sql, String order, Context c) {
         Long total = jdbc.queryForObject("select count(*) from (" + sql + ") report_count", c.params, Long.class);
         List<Map<String, Object>> content = new ArrayList<>();
@@ -273,7 +372,7 @@ public class ReportingService {
                 || !(parts[1].equalsIgnoreCase("asc") || parts[1].equalsIgnoreCase("desc"))) {
             throw bad("Invalid report sort");
         }
-        return " order by " + fields.get(parts[0]) + " " + parts[1].toUpperCase(java.util.Locale.ROOT)
+        return " order by " + fields.get(parts[0]) + " " + parts[1].toUpperCase(java.util.Locale.ROOT) + " nulls last"
                 + (parts[0].equals("id") ? "" : ", \"id\" asc");
     }
 
