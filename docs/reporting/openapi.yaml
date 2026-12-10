@@ -1,0 +1,219 @@
+openapi: 3.0.3
+info:
+  title: WorkMark Phase 1 Reporting API
+  version: "1.1"
+  description: Read-only reports; current employee status and current department attribution are not historical facts.
+servers:
+  - url: /api/v1/reporting
+security:
+  - BearerAuth: []
+paths:
+  /workforce/summary:
+    get:
+      summary: Current workforce counts and department distribution
+      description: Company Admin, HR or manager. Department distribution is paginated.
+      parameters:
+        - $ref: '#/components/parameters/Department'
+        - $ref: '#/components/parameters/Employee'
+        - $ref: '#/components/parameters/EmploymentStatus'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: total, active, inactive and departments page with current attribution.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WorkforceResponse'}
+        '400': {description: Invalid parameter}
+        '401': {description: Authentication required}
+        '403': {description: Forbidden}
+        '404': {description: Filter is inaccessible or not found}
+  /workforce/joining-trend:
+    get:
+      summary: Current joining dates grouped by month
+      description: Company Admin, HR or manager. Joining dates are mutable and do not provide historical headcount.
+      parameters:
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Department'
+        - $ref: '#/components/parameters/Employee'
+        - $ref: '#/components/parameters/EmploymentStatus'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Paginated month and count rows.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PagedResponse'}
+        '400': {description: Invalid parameter}
+        '401': {description: Authentication required}
+        '403': {description: Forbidden}
+        '404': {description: Filter is inaccessible or not found}
+  /attendance/summary:
+    get:
+      summary: Recorded attendance summary
+      parameters:
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Department'
+        - $ref: '#/components/parameters/Employee'
+        - $ref: '#/components/parameters/EmploymentStatus'
+        - $ref: '#/components/parameters/AttendanceStatus'
+        - name: groupBy
+          in: query
+          required: true
+          schema: {type: string, enum: [day, month, department]}
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Paginated recorded status counts, completed minutes and incomplete counts.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PagedResponse'}
+        '400': {description: Invalid parameter}
+        '401': {description: Authentication required}
+        '403': {description: Forbidden}
+        '404': {description: Filter is inaccessible or not found}
+  /attendance/records:
+    get:
+      summary: Recorded attendance for authorized employees
+      parameters:
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Department'
+        - $ref: '#/components/parameters/Employee'
+        - $ref: '#/components/parameters/EmploymentStatus'
+        - $ref: '#/components/parameters/AttendanceStatus'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - name: sort
+          in: query
+          description: One field and direction; fields attendanceDate, employeeId, status, id.
+          schema: {type: string, example: "attendanceDate,asc"}
+      responses:
+        '200':
+          description: Paginated attendance rows.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PagedResponse'}
+        '400': {description: Invalid parameter}
+        '401': {description: Authentication required}
+        '403': {description: Forbidden}
+        '404': {description: Filter is inaccessible or not found}
+  /leave/summary:
+    get:
+      summary: Leave counts grouped by current status, type, department or start month
+      parameters:
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Department'
+        - $ref: '#/components/parameters/Employee'
+        - $ref: '#/components/parameters/EmploymentStatus'
+        - $ref: '#/components/parameters/LeaveType'
+        - name: groupBy
+          in: query
+          required: true
+          schema: {type: string, enum: [status, type, department, startMonth]}
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Paginated leave request counts.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PagedResponse'}
+        '400': {description: Invalid parameter}
+        '401': {description: Authentication required}
+        '403': {description: Forbidden}
+        '404': {description: Filter is inaccessible or not found}
+  /leave/requests:
+    get:
+      summary: Leave requests for authorized employees
+      parameters:
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Department'
+        - $ref: '#/components/parameters/Employee'
+        - $ref: '#/components/parameters/EmploymentStatus'
+        - $ref: '#/components/parameters/LeaveType'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - name: sort
+          in: query
+          description: One field and direction; fields startDate, endDate, status, employeeId, id.
+          schema: {type: string, example: "startDate,asc"}
+      responses:
+        '200':
+          description: Paginated leave requests without reasons or comments.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PagedResponse'}
+        '400': {description: Invalid parameter}
+        '401': {description: Authentication required}
+        '403': {description: Forbidden}
+        '404': {description: Filter is inaccessible or not found}
+components:
+  securitySchemes:
+    BearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+  schemas:
+    Metadata:
+      type: object
+      required: [generatedAt, timeZoneId, scope, attribution]
+      properties:
+        generatedAt: {type: string, format: date-time}
+        timeZoneId: {type: string}
+        scope: {type: string, enum: [COMPANY, DIRECT_REPORTS, SELF]}
+        attribution: {type: string, enum: [CURRENT]}
+        from: {type: string, format: date, nullable: true}
+        to: {type: string, format: date, nullable: true}
+    Page:
+      type: object
+      required: [content, pageNumber, pageSize, totalElements, totalPages, first, last]
+      properties:
+        content:
+          type: array
+          description: Row fields depend on the endpoint; see the reporting API contract.
+          items: {type: object, additionalProperties: true}
+        pageNumber: {type: integer}
+        pageSize: {type: integer}
+        totalElements: {type: integer, format: int64}
+        totalPages: {type: integer}
+        first: {type: boolean}
+        last: {type: boolean}
+    PagedResponse:
+      type: object
+      properties:
+        success: {type: boolean}
+        message: {type: string}
+        timestamp: {type: string, format: date-time}
+        data:
+          type: object
+          properties:
+            metadata: {$ref: '#/components/schemas/Metadata'}
+            page: {$ref: '#/components/schemas/Page'}
+    WorkforceResponse:
+      type: object
+      properties:
+        success: {type: boolean}
+        message: {type: string}
+        timestamp: {type: string, format: date-time}
+        data:
+          type: object
+          properties:
+            metadata: {$ref: '#/components/schemas/Metadata'}
+            total: {type: integer, format: int64}
+            active: {type: integer, format: int64}
+            inactive: {type: integer, format: int64}
+            departments: {$ref: '#/components/schemas/Page'}
+  parameters:
+    From: {name: from, in: query, required: true, schema: {type: string, format: date}}
+    To: {name: to, in: query, required: true, schema: {type: string, format: date}}
+    Department: {name: departmentId, in: query, schema: {type: string, format: uuid}}
+    Employee: {name: employeeId, in: query, schema: {type: string, format: uuid}}
+    EmploymentStatus: {name: employmentStatus, in: query, schema: {type: string, enum: [ACTIVE, INACTIVE]}}
+    AttendanceStatus: {name: attendanceStatus, in: query, schema: {type: string, enum: [PRESENT, ABSENT, HALF_DAY, LATE, ON_LEAVE]}}
+    LeaveType: {name: leaveType, in: query, schema: {type: string, enum: [CASUAL, SICK, EARNED, UNPAID]}}
+    Page: {name: page, in: query, schema: {type: integer, minimum: 0, default: 0}}
+    Size: {name: size, in: query, schema: {type: integer, minimum: 1, default: 20}, description: "Maximum is configurable, default 100."}

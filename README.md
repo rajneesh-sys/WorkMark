@@ -149,6 +149,8 @@ Company administrators and HR can create employee logins using `POST /api/v1/aut
 
 ## Modules
 
+Phase 1 read-only reporting is available under `/api/v1/reporting`. Workforce counts and joining trends, recorded attendance, and leave request reports are tenant-scoped; managers see current direct reports and employees see only themselves. Authorized reports include inactive employees' historical records, without changing operational attendance access. Department attribution and employee status are current, not historical. Configuration defaults are `app.reporting.max-date-range-days=366`, `app.reporting.default-page-size=20`, and `app.reporting.max-page-size=100`; invalid limits prevent startup. See the [reporting API contract](docs/reporting/04-api-contract.md) and [reporting OpenAPI](docs/reporting/openapi.yaml). Exports, audit, upcoming leave and schedule/payroll analytics are not implemented in Phase 1. Performance limits require production-like validation.
+
 | Module | Main routes |
 |---|---|
 | Auth | `/auth/login`, `/auth/activate`, `/auth/logout`, `/auth/me` |
