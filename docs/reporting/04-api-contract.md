@@ -72,12 +72,12 @@ The following validated Spring properties control process-local resources:
 
 | Property `app.reporting.export.*` | Default |
 |---|---:|
-| `max-csv-rows` | 50,000 |
-| `max-excel-rows` | 25,000 |
+| `max-csv-rows` | 5,000 |
+| `max-excel-rows` | 5,000 |
 | `max-scope-employees` | 50,000 |
 | `max-bytes` | 8,388,608 |
-| `max-concurrent-per-tenant` | 2 |
-| `max-concurrent-global` | 2 |
+| `max-concurrent-per-tenant` | 1 |
+| `max-concurrent-global` | 1 |
 | `query-timeout-seconds` | 30 |
 | `audit-retention-days` | 365 |
 

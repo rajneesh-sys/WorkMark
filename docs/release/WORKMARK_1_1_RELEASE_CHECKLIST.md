@@ -1,98 +1,123 @@
 # WorkMark 1.1 Release Checklist and Runbook
 
-**Status: NO-GO — release evidence and owner approvals remain open.**
-Prepared 2026-12-12 from the checked-out feature branches. No Azure account,
-staging target, production resource, database, secret value, or customer data
-was accessed.
+**Status: NO-GO — staging acceptance, performance, security and owner approval remain open.**
+Updated 2026-12-13. Azure discovery was read-only. Local rehearsals used synthetic
+data only. No live resource was changed, no production database was accessed,
+and no secret value or production employee data was retrieved.
 
 ## Repository and implementation baseline
 
 | Repository | Checked-out feature ref | Default branch | Verified state |
 |---|---|---|---|
-| Backend `rajneesh-sys/WorkMark` | `feature/WM-0001` at `cb3dc13` | `main` at `35b87bd` | Reporting APIs, CSV/XLSX exports, and V1–V18 migrations are present. |
-| Frontend `rajneesh-sys/Workmark-UI-proj` | `WM-UI-0001` at `f317ce2` | `main` at `4e8e148` | Reporting page, role-aware route/navigation, API services, and export download are present. |
+| Backend `rajneesh-sys/WorkMark` | `feature/WM-0001` at `b2b83d2` before this candidate update | `main` at `35b87bd` | Reporting APIs, CSV/XLSX exports, and V1–V18 migrations are present. Draft PR [#3](https://github.com/rajneesh-sys/WorkMark/pull/3) exists. |
+| Frontend `rajneesh-sys/Workmark-UI-proj` | PR head `WM-UI-0001` at `34066dd` | `main` at `4e8e148` | Reporting page, role-aware route/navigation, API services, and export download are present. Draft PR [#5](https://github.com/rajneesh-sys/Workmark-UI-proj/pull/5) exists. |
 
 No master execution tracker was found in either repository; the available
 session todo tracker was empty. This file is the consolidated release gate and
-operator runbook. Do not treat feature-branch presence as a release: neither
-feature tip is on `main`. The reporting changes are not in open PRs, and this
-worktree has uncommitted release-document changes in the backend and
-uncommitted timeout/E2E changes in the frontend.
-
-The backend’s latest CI run (`48999142530`) failed at `git diff --check`
-because of trailing Markdown spaces in the added audit reports; dependency
-scan passed, while build/test did not run. Those whitespace defects are fixed
-in the current local working tree, but the branch must be updated and CI
-rerun. The UI feature branch has no reporting-tip CI run in the available
-workflow history.
+operator runbook. Draft PRs exist for the backend [#3](https://github.com/rajneesh-sys/WorkMark/pull/3)
+and frontend [#5](https://github.com/rajneesh-sys/Workmark-UI-proj/pull/5).
+Neither has been merged. This candidate tightens the backend export defaults
+and updates its regression tests/contract and release evidence. Feature-branch
+CI must pass for the exact updated commit before review/merge. The workflows
+were checked: feature-branch/PR validation cannot run production deployment
+jobs.
 
 Verified repository-only evidence:
 
-* Backend `.\gradlew.bat test --no-daemon --rerun-tasks`: **226 tests passed,
-  0 failures, 0 errors, 0 skipped**.
+* Backend `.\gradlew.bat test --no-daemon --console=plain --rerun-tasks` in an
+  isolated worktree containing the current changes: **226 tests passed, 0
+  failures, 0 errors, 0 skipped**.
 * Frontend `npm run typecheck`, `npm run lint`, production build, and serial
   `npm run test`: **202 tests passed** after the reporting export-timeout
   change. The production build passed with validated production URL variables.
   The full mocked Playwright suite passed **30/30**, including five synthetic
-  role visibility/route cases.
+  role visibility/route cases. Frontend PR checks passed; its deploy job was
+  skipped.
 * Frontend `npm audit` and `npm audit --omit=dev`: **0 vulnerabilities** in
   each report. This does not replace backend runtime/development dependency
   coverage or live advisory-database freshness.
-* Backend Dependency-Check: **0 reported vulnerabilities**, but no NVD API key
-  was supplied, Sonatype OSS Index was unavailable for missing credentials,
-  and database freshness/CVSS policy are not proven.
-* The existing backend synthetic integration test generated 25,000 directory
-  rows locally: CSV **2,014,293 bytes / 2,688 ms** and XLSX
-  **1,417,779 bytes / 3,391 ms** in this run. These are local Testcontainers
-  observations only, not heap/RSS/GC, concurrent-load, or Azure capacity
-  evidence.
-* Current provisional export limits are CSV 50,000 rows, XLSX 25,000 rows,
-  8 MiB output, 50,000 scoped employees, two exports per process, and a
-  30-second query timeout. Do not raise or call them production-safe without
-  measurements. The limiter is process-local, not replica-global.
-* V18 adds an export audit table and is covered by fresh-schema and populated
-  V17-to-V18 tests. No production-like backup/restore or old-image/new-schema
-  rehearsal was found. An application rollback does not reverse Flyway.
+* Backend Dependency-Check run `49003759831`: **0 reported vulnerabilities**.
+  The workflow maps `NVD_API_KEY`, but its masked value and database
+  freshness were not verified in retained evidence. Sonatype OSS Index was
+  disabled for missing credentials; no CVSS policy is configured. The scan
+  does not establish full dependency security coverage.
+* A real local backend/frontend integration used synthetic accounts for all
+  five roles. Authentication, report pages/filters/pagination, CSV/XLSX,
+  tenant and manager boundaries, attendance/leave, account deactivation and
+  company suspension/reactivation passed. This is not an approved Azure
+  staging sign-off.
+* Local capacity test on a 0.5-CPU/1-GiB backend: 5,000-row CSV/XLSX returned
+  200; requests above configured limits returned 413; with one permit, three
+  concurrent exports returned `200, 429, 429`. Observed heap peaks were about
+  144–165 MB of 259.5 MB and container peaks 479–503 MB of 1 GiB. Sampling
+  was sparse; these are indicative local measurements only.
+* The measured normal workforce API p95 increased from 58 ms without exports
+  to 193 ms during exports (+233%), above the provisional 25% degradation
+  target. The target therefore **fails** and export limits remain provisional.
+  Current defaults are CSV/XLSX 5,000 rows, 8 MiB output, 50,000 scoped
+  employees, one export per tenant/process, and a 30-second query timeout.
+  The limiter is process-local, not replica-global.
+* Read-only Azure discovery found ACA `workmark-app` at 0.5 CPU/1 GiB, one
+  minimum/maximum replica and HTTP concurrency scaling at 10; PostgreSQL
+  `workmark-db` is Standard_B2s, 32 GiB, PostgreSQL 18, `max_connections=429`,
+  seven-day backup retention, HA disabled. These findings do not establish
+  adequate export capacity.
+* Fresh V1–V17 migrations followed by V17→V18 passed on a disposable database;
+  PostgreSQL backup/restore preserved verification counts and V18 history.
+  The previous backend revision started, passed readiness, login and
+  authenticated `/me` against the restored V18 schema. No destructive
+  rollback was performed.
+* The frontend full formatting check still reports 24 pre-existing
+  discrepancies; none are in reporting-related files, so no unrelated
+  formatting changes were made.
 
 ## Consolidated release gates
 
 | Blocker | Severity | Required evidence | Exact action | Copilot can resolve autonomously? | Product-owner intervention? |
 |---|---|---|---|---|---|
-| Feature branches are not released and backend feature-tip CI failed | High | Both PRs reviewed/merged; CI green at exact merge SHAs | Corrected local Markdown whitespace must be delivered on the backend branch; rerun backend CI and UI CI; merge both PRs only after review/approval | Can prepare/fix and verify locally; cannot publish/merge | **Yes** |
-| Real backend/frontend integration and five-role acceptance | High | Approved isolated staging URLs, all five test roles, sanitized fixtures, HTTP/error evidence | Run the staging scenario below: login/RBAC, tenant and manager boundaries, reports/filters/pagination, CSV/XLSX, attendance, leave, company suspension, account deactivation, and error cases | Can run only after an authorized target and credentials are supplied | **Yes** |
-| Azure capacity and export performance | High | Actual CPU/memory, JVM max heap, replicas/scalers, PostgreSQL tier/connections, pool settings, repeated/concurrent export metrics, normal API latency | Collect the read-only Azure values below, then run the synthetic benchmark against isolated staging with matching capacity; publish p50/p95/p99, heap/GC/RSS/CPU, pool pressure, errors and cleanup | Harness/documentation can be prepared; measurements require approved infrastructure access | **Yes** |
-| Production export limits not empirically justified | High | Measured safe limits at actual container and database capacity | Do not change current limits based on guesswork. After benchmark, lower values if needed and rerun full load suite; retain process-local concurrency disclosure | No, not without representative measurements | **Yes** |
-| PostgreSQL migration/rollback rehearsal | High | Backup completion and restore validation; `flyway_schema_history` at V18; app startup and representative requests on V18; prior app behavior against V18 or a documented compatible rollback plan | Rehearse on an isolated sanitized restore. Confirm V18 is additive, record Flyway checksums, and validate rollback by restoring backup or deploying a tested compatible image. Never delete schema or reverse migration in production | Can analyze scripts and execute in authorized isolated staging | **Yes** |
+| Candidate changes are not yet pushed and current-commit CI is absent | High | Both draft PRs green at the exact updated commits | Push the backend 5,000-row/one-permit defaults and tests to PR #3; verify PR CI. PR #5 checks already passed; do not merge without owner approval | Yes, publishing to feature branch is authorized | **Yes** for review/merge |
+| Azure staging acceptance remains outstanding | High | Approved isolated staging URLs, five test roles, sanitized fixtures, HTTP/error evidence | Repeat the already-passed local synthetic integration against owner-provided staging; include migration, auth, tenant/manager boundaries, reports, exports, attendance/leave, suspension/deactivation, and errors | Only after owner provisions access and test accounts | **Yes** |
+| Export performance acceptance fails locally | High | Agreed API-latency target met on isolated staging at verified target capacity | Local p95 degraded 233% (58→193 ms) during exports against a provisional 25% ceiling. Diagnose in approved staging, measure heap/GC/RSS/CPU/pool pressure and either reduce limits/fix contention or obtain explicit SLO acceptance | Can investigate with approved isolated staging; cannot waive SLO | **Yes** |
+| Provisional export limits are not production-validated | High | Supported row/byte/concurrency limits measured at actual container/database capacity | Current 5,000 CSV/XLSX rows, 8 MiB, 50,000 scoped employees, one export per tenant/process and 30-second query timeout are conservative provisional defaults, not certified production limits. Repeat tests after staging performance issue is resolved | Can tune code after evidence; no live configuration changes | **Yes** |
+| PostgreSQL migration/rollback rehearsal | High | Backup/restore validation, V18 history, previous app readiness and authenticated API checks on V18 | Disposable local rehearsal passed fresh V1–V17, V17→V18, backup/restore and previous revision startup/login/`/me`. Owner must still verify Azure backup retention and authorize staging rehearsal. Never delete schema or reverse migration in production | Local rehearsal complete; Azure/staging requires owner access | **Yes** |
 | Deployable rollback artifacts and procedure | High | Retained prior backend image digest; verified ACA revision/traffic rollback; retained or reproducible prior frontend build; staging rollback smoke evidence | Record the active and previous backend image SHA/digest and verify ACR retention; verify a previous frontend build can be redeployed or rehearse source-revert deployment; validate both rollback paths in staging | Can document/rehearse after access is authorized | **Yes** |
 | Export audit retention has no automated enforcement | Medium | Approved retention owner, volume forecast, archival/deletion procedure, least-privilege and restore evidence | Have the data/security owner approve a retention mechanism compatible with the immutable V18 trigger; implement and test only in a separately approved change | Can design/test after decision; cannot choose retention policy or delete audit records autonomously | **Yes** |
 | Dependency coverage and freshness | Medium | Current NVD data, scan report/artifact, direct/transitive review, agreed severity threshold; disposition of unavailable Sonatype source | Configure `NVD_API_KEY` as a GitHub Actions secret; rerun Dependency-Check; review its report and keep artifacts on failure. Enable Sonatype Guide only with approved current credentials/config, otherwise document that coverage gap and use GitHub Dependabot plus `npm audit` as compensating checks | Can rerun scans and triage non-secret reports | **Yes**, to provision credentials/approve risk policy |
-| Frontend production format check | Low/Medium | Full `npm run format:check` green | The check currently reports 24 existing files outside reporting changes; either approve a separate formatting-only cleanup or record an explicit CI policy exception. New/changed feature files have targeted Prettier checks | Yes, but broad formatting creates unrelated churn and needs a scope decision | **Yes** for scope/policy |
+| Frontend production format check | Low/Medium | Reporting-related formatting is clean; disposition for 24 existing discrepancies | All 24 reported discrepancies are outside reporting-related files. No unrelated formatting was changed; record as pre-existing or approve a separate cleanup | Yes, for reporting files; unrelated cleanup needs scope approval | **Yes** for scope/policy |
 | Password reset / mail delivery deployment gates | High | Compatible backend, SMTP STARTTLS/hostname verification, outbox key/config, queue monitoring, callback URL redaction, authorized mailbox and security checks | Keep `VITE_PASSWORD_RESET_ENABLED` unset/false until the backend security handoff’s exact requirements are signed off | Can validate code/config shape, not real provider or environment behavior | **Yes** |
 | Release owner sign-off | High | Sanitized staging report, security/backend/frontend/environment owners’ approval, production window and rollback authority | Review this checklist and the evidence bundle; explicitly authorize the production workflow | No | **Yes** |
 
-The reports and analytics implementation is present in the feature branches.
-The backend test matrix includes role/scope and export tests; frontend unit
-tests cover API query grouping, download sanitization/object-URL cleanup, and
-navigation role visibility. Playwright role checks are mocked and do not
-replace live RBAC or tenant-isolation tests. No real backend/frontend
-integration or all-five-role live E2E run has been verified.
+The real local synthetic integration exercised backend APIs through the actual
+frontend for five roles, including role restrictions and cross-tenant
+isolation. It does not replace owner-approved staging acceptance or prove
+Azure production capacity.
 
 ## Azure read-only verification
 
-**Do not run these commands until the product/environment owner authorizes
-read-only Azure inspection.** They do not retrieve secret values. Verified
-backend identifiers from `.github/workflows/ci.yml` are resource group
-`workmark-rg`, Container App `workmark-app`, and registry
-`workmarkcontainregistry`. No PostgreSQL server resource name or staging
-resource name was verified.
+Read-only inspection was authorized and performed. The active subscription was
+verified before queries. Verified resources: resource group `workmark-rg`,
+Container App `workmark-app`, PostgreSQL Flexible Server `workmark-db`,
+registry `workmarkcontainregistry`; no staging resource was found. Findings:
+ACA South India, 0.5 CPU/1 GiB, active revision
+`workmark-app--0000031`, min/max one replica, HTTP concurrent-request scaler
+at 10. PostgreSQL 18 Standard_B2s, 32 GiB, `max_connections=429`, seven-day
+backup retention, HA disabled. Runtime environment had only
+`SPRING_PROFILES_ACTIVE=prod` among the inspected non-secret settings; no JVM
+flags, Hikari overrides, export-limit overrides, or request/query-timeout
+overrides were found. Backend export SQL statement timeout is 30 seconds;
+frontend download timeout is 60 seconds. Hikari's default maximum pool size
+is 10 (observed locally); the Azure app has no pool override, so verify the
+effective runtime metric rather than assuming that default. No secrets or live
+database connections were queried.
 
-Run in PowerShell after authenticating to the owner-approved subscription.
-Supply the subscription ID explicitly to each command so no account context
-is changed:
+These exact read-only commands reproduce the metadata discovery. Confirm the
+active account/subscription before use. They do not change Azure context or
+retrieve secret values:
 
 ```powershell
-$subscription = "<approved-subscription-id>"
-$metadataQuery = "{id:id,name:name,location:location,resourceGroup:resourceGroup,revisionMode:properties.configuration.activeRevisionsMode,containerResources:properties.template.containers[].resources,scale:properties.template.scale}"
+$account = az account show --query "{id:id,name:name,state:state}" --output json | ConvertFrom-Json
+$subscription = $account.id
+$metadataQuery = "{id:id,name:name,location:location,resourceGroup:resourceGroup,revisionMode:properties.configuration.activeRevisionsMode,ingress:properties.configuration.ingress,containerResources:properties.template.containers[].resources,scale:properties.template.scale}"
 $app = az containerapp show --subscription $subscription --resource-group workmark-rg --name workmark-app --query $metadataQuery --output json | ConvertFrom-Json
 $app | ConvertTo-Json -Depth 8
 az containerapp revision list --subscription $subscription --resource-group workmark-rg --name workmark-app --query "[].{name:name,active:properties.active,trafficWeight:properties.trafficWeight,createdTime:properties.createdTime,replicas:properties.replicas}" --output table
@@ -174,9 +199,8 @@ List PostgreSQL Flexible Servers without revealing connection secrets, then
 query only the chosen server’s compute and connection-limit settings:
 
 ```powershell
-az postgres flexible-server list --subscription $subscription --query "[].{name:name,resourceGroup:resourceGroup,location:location,sku:sku.name,tier:sku.tier,version:version,storageGiB:storage.storageSizeGb,ha:highAvailability.state}" --output table
-az postgres flexible-server show --subscription $subscription --resource-group "<server-resource-group>" --name "<server-name>" --query "{name:name,sku:sku,storage:storage,version:version,backupRetentionDays:backup.backupRetentionDays,highAvailability:highAvailability}" --output json
-az postgres flexible-server parameter show --subscription $subscription --resource-group "<server-resource-group>" --server-name "<server-name>" --name max_connections --query "{name:name,value:value,source:source}" --output json
+az postgres flexible-server show --subscription $subscription --resource-group workmark-rg --name workmark-db --query "{name:name,location:location,sku:sku,storage:storage,version:version,backupRetentionDays:backup.backupRetentionDays,highAvailability:highAvailability}" --output json
+az postgres flexible-server parameter show --subscription $subscription --resource-group workmark-rg --server-name workmark-db --name max_connections --query "{name:name,value:value,source:source}" --output json
 ```
 
 For database-observed `SHOW max_connections;` and current connection count,
@@ -206,96 +230,70 @@ logs, or this report.
 
 ## Performance and capacity plan
 
-No standalone load harness, production-like target, or authorized Azure
-capacity was found. The existing Testcontainers integration test creates
-synthetic 25,000-row directory data and exports CSV/XLSX, but does not measure
-JVM heap, RSS, GC, CPU under concurrency, or normal API latency. Do not
-describe it as an Azure-capacity result.
+An actual local backend/frontend stack and PostgreSQL were run with synthetic
+data. The backend container was constrained to the verified Azure app limit
+(0.5 CPU/1 GiB); PostgreSQL was not constrained to Standard_B2s, so this is not
+production-equivalent. At 5,000 rows, CSV and XLSX each returned 200; larger
+unfiltered results were rejected with 413; three concurrent exports returned
+`200, 429, 429`. Sampled heap peaks were 144–165 MB / 259.5 MB maximum heap,
+and container peaks were 479–503 MB / 1 GiB. Sampling was sparse. A 10,000-row
+XLSX run reached about 84% of max heap.
 
-After an isolated staging target is approved:
+The blocking result is normal API latency: workforce p95 was 58 ms without
+exports and 193 ms while exports ran (+233%), above the provisional 25%
+degradation threshold. Do not call these limits safe for production. The
+current 5,000-row CSV/XLSX cap, one process-local export permit, 8 MiB output,
+50,000 scoped employees and 30-second query timeout are conservative
+provisional defaults, not a validated capacity recommendation. No production
+configuration was changed.
 
-1. Record container CPU/memory, JVM flags/max heap, replica min/max/rules,
-   PostgreSQL tier/max connections, Hikari maximum pool, and all proxy/request
-   timeouts.
-2. Seed synthetic-only records at representative cardinality and width,
-   including long strings, Unicode, high-cardinality values, and realistic
-   tenant skew. Do not copy production employee data.
-3. Exercise CSV at 1k/10k/50k rows and XLSX at 1k/10k/25k rows, including
-   maximum supported filters, output-size rejection, and wide-row rejection.
-4. Run 1, 2, and 3+ concurrent exports, mixed formats, sustained repetitions,
-   and normal attendance/leave reads during export activity. Confirm safe
-   429 rejection and prompt permit/buffer cleanup after success, oversized
-   result, query failure, and disconnect.
-5. Capture request p50/p95/p99, throughput, status/error rates, timeouts,
-   peak and retained heap, allocation/GC, process/container RSS, CPU, threads,
-   DB connection/pool utilization, query plans/timings, and normal API p95
-   degradation. Compare with approved acceptance thresholds; current audit
-   thresholds are heap below 75% of JVM max, container memory below 80% of
-   limit, no OOM/restarts, and normal API p95 degradation no more than 25%.
-6. If limits fail, lower them and repeat. Do not add distributed locking or
-   infrastructure to compensate for per-process concurrency without separate
-   design approval.
-
-The current frontend download timeout is 60 seconds; the backend export query
-timeout is 30 seconds. This avoids the previous 15-second browser timeout
-being shorter than the query limit, but does not replace gateway, end-to-end,
-or performance validation.
+Before accepting performance, repeat against an isolated staging stack with
+the verified Azure CPU/memory and PostgreSQL tier; capture API p50/p95/p99,
+heap/GC/RSS/CPU, database pool pressure, concurrent/repeated exports,
+oversized rejection, cleanup and normal API latency. Agree whether the 25%
+threshold is mandatory; if it is, investigate the observed contention and
+rerun before release. The frontend download timeout is 60 seconds and the
+backend export query timeout is 30 seconds; verify gateway/request timeouts in
+staging.
 
 ## Staging release preparation
 
-No authorized staging ACA app, database, Static Web App, accounts, or test
-data authorization was identified. `application-staging.yml` exists, but that
-does not prove an environment is deployed. The current Azure workflow deploys
-backend only on a push to `main` when `ENABLE_AZURE_DEPLOY=true`; the frontend
-workflow validates pull requests and deploys to its configured Static Web App
-only from `main`. No staging deployment job or staging resource name is
-verified.
+No Azure staging app/database or staging Static Web App was found. The local
+synthetic environment validated the actual backend and frontend across all
+five roles: authentication; workforce, attendance and leave reporting;
+filters/pagination; CSV/XLSX downloads; role-aware navigation; manager
+direct-report restriction; cross-tenant isolation; account deactivation;
+company suspension/reactivation; and existing attendance/leave behavior.
+This does not replace remote staging validation.
 
-After the owner supplies the isolated staging target and authorizes its test
-accounts/data:
-
-1. Deploy the reviewed backend feature PR to the approved staging ACA using a
-   staging-only configuration and database; set `SPRING_PROFILES_ACTIVE=staging`.
-   Keep Swagger disabled/publicly inaccessible.
-2. Confirm ACA readiness at `/actuator/health/readiness`, startup logs,
-   database connectivity, and Flyway V1–V18 history/checksums.
-3. Deploy the frontend to an isolated staging Static Web App using
-   `VITE_API_BASE_URL=https://<approved-staging-api>/api/v1` and
-   `EXPECTED_API_ORIGIN=https://<approved-staging-api>`. Never point staging
-   builds to production.
-4. Run the existing mocked suite (`npm run test`, `npm run e2e`) and the
-   separately guarded live suite only after the live-test plan’s explicit
-   environment/data authorization and five role accounts are provided.
-5. Validate login and role claims for Super Admin, Company Admin, HR, Manager,
-   Employee; positive and negative tenant/direct-report/self-scope tests;
-   reporting filters/pagination; every supported export type in CSV and XLSX;
-   safe filename/download behavior; and 400/401/403/413/429/5xx/timeouts.
-6. Exercise company suspend/reactivate and employee account deactivation with
-   disposable, approved synthetic records. Also exercise attendance and leave
-   reads/workflows and verify audit/log output contains no tokens or personal
-   data.
-7. Record sanitized evidence, fixture IDs only if synthetic/non-personal,
-   cleanup owner, and final state. Do not run mutation tests or mail delivery
-   against production accounts or customer records.
+Owner must provide an isolated staging target, non-production configuration,
+five test accounts and synthetic-fixture cleanup plan. Then deploy using
+`SPRING_PROFILES_ACTIVE=staging`, verify readiness and Flyway V1–V18, deploy
+the UI with `VITE_API_BASE_URL=https://<approved-staging-api>/api/v1` and
+`EXPECTED_API_ORIGIN=https://<approved-staging-api>`, and repeat the above
+checks plus error cases (400/401/403/413/429/5xx/timeouts). Never use
+production employee data or point staging at production.
 
 ## Dependency security
 
 The backend workflow uses OWASP Dependency-Check against `runtimeClasspath`
 and uploads its HTML report. The Gradle configuration reads `NVD_API_KEY` from
 the environment; the GitHub Actions workflow maps the repository secret of
-that name. The current scan reported zero vulnerabilities but explicitly
-lacked an NVD key and Sonatype OSS Index credentials. Database freshness is
-unverified, test/build dependencies are outside `runtimeClasspath`, and no
-CVSS threshold is configured.
+that name. The latest scan reported zero vulnerabilities, but retained
+evidence does not establish NVD database freshness or confirm the masked
+secret value. Sonatype OSS Index was unavailable without credentials.
+Test/build dependencies are outside `runtimeClasspath`, and no CVSS threshold
+is configured.
 
 Owner/CI steps:
 
-1. Request an NVD API key at
+1. If no valid key is configured, request one at
    [NVD API Key Request](https://nvd.nist.gov/developers/request-an-api-key).
    Store it in GitHub **Settings → Secrets and variables → Actions → New
    repository secret** as `NVD_API_KEY` (never a repository variable or
    source file). The existing backend workflow already maps that secret to
-   the Dependency-Check job.
+   the Dependency-Check job. Confirm update/freshness timestamps in the next
+   report without printing the secret.
 2. Rerun the backend `dependency-scan` job and inspect scan timestamps,
    analyzer/data-source warnings, all findings, and the uploaded
    `dependency-check-report.html`.
@@ -320,18 +318,28 @@ Owner/CI steps:
 ## Migration, backup and rollback
 
 V18 is additive: it introduces `report_export_audit_events`, indexes, actor
-tenant FK, uniqueness, and an immutability trigger. The integration suite
-covers fresh migration and populated V17→V18 behavior. This is not a production
-backup/restore, checksum, lock-duration, or mixed-version rehearsal. The
-previous app version’s compatibility with V18 must be exercised or explicitly
-accepted by the backend/database owner.
+tenant FK, uniqueness, and an immutability trigger. A disposable local
+database was migrated from fresh V1 through V17, then V17→V18; readiness and
+JPA schema validation passed. The local PostgreSQL superuser pre-installed
+`btree_gist` because the configured application role cannot create that
+extension. A custom-format `pg_dump` was restored into a separate synthetic
+database; verification counts and migration version 18 matched. The previous
+backend revision built from `main` started on the restored V18 schema and
+passed readiness, synthetic Super Admin login, and authenticated `/me`.
+This is local-only evidence: Azure backup readiness, restore duration, full
+checksum comparison and remote staging rehearsal remain outstanding. Never
+delete schema or reverse a migration to roll back an application.
 
-After explicit authorization and confirmation of the PostgreSQL server name,
-the supported Azure CLI backup commands are:
+After production approval, use the verified resource names and active
+subscription to create/list an Azure-managed backup. Creating a backup is a
+production operation and these commands are runbook instructions only:
 
 ```powershell
-az postgres flexible-server backup create --subscription "<approved-subscription-id>" --resource-group "<server-resource-group>" --server-name "<server-name>" --name "workmark-pre-1.1-<UTC-YYYYMMDD-HHMM>"
-az postgres flexible-server backup list --subscription "<approved-subscription-id>" --resource-group "<server-resource-group>" --server-name "<server-name>" --output table
+$account = az account show --query "{id:id,name:name}" --output json | ConvertFrom-Json
+$subscription = $account.id
+$backupName = "workmark-pre-1.1-$((Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmm'))"
+az postgres flexible-server backup create --subscription $subscription --resource-group workmark-rg --server-name workmark-db --name $backupName
+az postgres flexible-server backup list --subscription $subscription --resource-group workmark-rg --server-name workmark-db --output table
 ```
 
 Verify backup status/retention and rehearse a restore to an already approved
@@ -389,9 +397,10 @@ Frontend workflow `.github/workflows/azure-static-web-apps-jolly-wave-05b752800.
    restore readiness is unknown.
 3. **Backend:** merge only after approval. Existing workflow deploys the
    tested `main` push to `workmark-app` in `workmark-rg` when
-   `ENABLE_AZURE_DEPLOY=true`; ensure the production environment variable is
-   intentionally enabled before the merge, because the merge push triggers
-   deployment automatically. It builds/deploys image
+   `ENABLE_AZURE_DEPLOY=true`. Keep this variable unset/false until the
+   production change is explicitly approved. After approval, the merge push
+   itself triggers deployment; there is no separate production deploy command.
+   The workflow builds/deploys image
    `workmarkcontainregistry.azurecr.io/workmark-app:<commit-sha>`. It rejects
    a stale `main` SHA and waits for CI/dependency scan. Record the resulting
    full SHA and image digest, and verify the prior compatible image is still
@@ -450,41 +459,23 @@ been verified.
 
 ## Product-owner actions to unblock
 
-1. Authorize publication of the current local changes. From the backend
-   repository, stage only the release-document fixes and checklist, commit,
-   push `feature/WM-0001`, then create its PR. From the frontend repository,
-   stage the API timeout/tests/docs changes, commit, push `WM-UI-0001`, then
-   create its PR. Exact commands (run from each repository root):
-
-   ```powershell
-   # Backend repository
-   git diff --check origin/main
-   git add docs/reporting/audit/01-executive-summary.md docs/reporting/audit/02-security-audit.md docs/reporting/audit/04-database-and-migration-audit.md docs/release/WORKMARK_1_1_RELEASE_CHECKLIST.md
-   git commit -m "docs: prepare WorkMark 1.1 release checklist"
-   git push -u origin feature/WM-0001
-   gh pr create --repo rajneesh-sys/WorkMark --base main --head feature/WM-0001 --title "WorkMark 1.1 reporting release" --body "Prepare reporting release evidence and correct release documentation."
-
-   # Frontend repository
-   git diff --check origin/main
-   git add docs/API_INTEGRATION.md src/features/reporting/reporting-api.ts src/features/reporting/reporting-api.test.ts e2e/reporting.spec.ts
-   git commit -m "test: verify reporting exports and role routes"
-   git push -u origin WM-UI-0001
-   gh pr create --repo rajneesh-sys/Workmark-UI-proj --base main --head WM-UI-0001 --title "WorkMark 1.1 reporting UI release" --body "Verify reporting export timeout and five-role routes."
-   ```
-
-   Review the resulting PRs, run backend CI and frontend CI, and approve
-   merges only after release gates pass. This execution has not run these
-   mutating commands.
+1. Review draft PR [#3](https://github.com/rajneesh-sys/WorkMark/pull/3) and
+   [#5](https://github.com/rajneesh-sys/Workmark-UI-proj/pull/5) after the
+   backend evidence update is pushed and both CI suites pass at their exact
+   feature commits. Do not merge until staging, performance, dependency and
+   release-owner gates are resolved.
 2. Name an isolated staging environment and grant scoped access to its app,
    database, Static Web App, test-only accounts for all five roles, and
    synthetic fixture/cleanup plan.
-3. Authorize read-only Azure discovery for `workmark-rg/workmark-app` and
-   identify the PostgreSQL server; authorize the staging benchmark and agree
-   numeric acceptance thresholds.
-4. Assign the V18 audit retention owner and approve a compliant retention
+3. Decide whether the 25% normal-API p95 degradation ceiling is mandatory;
+   authorize the isolated staging benchmark and agree numeric acceptance
+   thresholds. Local measurements currently exceed that ceiling.
+4. Verify NVD database freshness in the CI report; provision `NVD_API_KEY` as
+   a GitHub Actions secret if absent. Approve Sonatype Guide credentials and
+   workflow integration, or formally accept the unavailable analyzer with
+   compensating evidence. Never place credentials in source or logs.
+5. Assign the V18 audit retention owner and approve a compliant retention
    mechanism; approve the V18-compatible rollback/restore strategy.
-5. Provision NVD API key and approve dependency severity policy; security
-   owner to decide Sonatype Guide or formally accept its unavailable analyzer.
 6. Approve/deny repository-wide formatting cleanup and the password-reset
    release gate separately.
 7. After staging evidence is reviewed, explicitly approve the production

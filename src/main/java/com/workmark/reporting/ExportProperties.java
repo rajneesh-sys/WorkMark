@@ -7,12 +7,12 @@ import org.springframework.stereotype.Component;
 @Component
 @ConfigurationProperties(prefix = "app.reporting.export")
 public class ExportProperties {
-    private int maxCsvRows = 50_000;
-    private int maxExcelRows = 25_000;
+    private int maxCsvRows = 5_000;
+    private int maxExcelRows = 5_000;
     private int maxScopeEmployees = 50_000;
     private int maxBytes = 8 * 1024 * 1024;
-    private int maxConcurrentPerTenant = 2;
-    private int maxConcurrentGlobal = 2;
+    private int maxConcurrentPerTenant = 1;
+    private int maxConcurrentGlobal = 1;
     private int queryTimeoutSeconds = 30;
     private int auditRetentionDays = 365;
 

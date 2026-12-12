@@ -866,7 +866,7 @@ class ReportingIntegrationTest {
 
     @Test
     void concurrentExportsAreRejectedWhilePermitsAreHeld() throws Exception {
-        CountDownLatch generating = new CountDownLatch(2);
+        CountDownLatch generating = new CountDownLatch(1);
         CountDownLatch resume = new CountDownLatch(1);
         org.mockito.Mockito.doAnswer(invocation -> {
             ReportingService.ExportGenerator original = (ReportingService.ExportGenerator) invocation.callRealMethod();
@@ -902,8 +902,12 @@ class ReportingIntegrationTest {
         } finally {
             resume.countDown();
         }
-        assertEquals(200, first.get(30, TimeUnit.SECONDS).getStatus());
-        assertEquals(200, second.get(30, TimeUnit.SECONDS).getStatus());
+        int firstStatus = first.get(30, TimeUnit.SECONDS).getStatus();
+        int secondStatus = second.get(30, TimeUnit.SECONDS).getStatus();
+        assertEquals(1L, java.util.stream.Stream.of(firstStatus, secondStatus)
+                .filter(status -> status == 200).count());
+        assertEquals(1L, java.util.stream.Stream.of(firstStatus, secondStatus)
+                .filter(status -> status == 429).count());
     }
 
     @Test
@@ -941,7 +945,7 @@ class ReportingIntegrationTest {
                                       joining_date, status, created_at, updated_at)
                 select gen_random_uuid(), ?, 'BENCH-' || i, 'First', 'Last', 'bench-' || i || ?,
                        date '2025-01-01', 'ACTIVE', now(), now()
-                from generate_series(1, 24997) i
+                from generate_series(1, 4997) i
                 """, company.getId(), "-" + company.getId() + "@example.test");
         for (String format : new String[]{"csv", "xlsx"}) {
             long start = System.nanoTime();
@@ -949,10 +953,10 @@ class ReportingIntegrationTest {
                             .header(HttpHeaders.AUTHORIZATION, bearer(admin)).param("format", format))
                     .andExpect(status().isOk()).andReturn().getResponse();
             long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
-            assertEquals(25_000L, jdbc.queryForObject("""
+            assertEquals(5_000L, jdbc.queryForObject("""
                     select row_count from report_export_audit_events where request_id = ? and event_type = 'GENERATED'
                     """, Long.class, UUID.fromString(response.getHeader("X-Export-Request-Id"))));
-            System.out.printf("Synthetic directory: rows=25000 format=%s bytes=%d elapsedMs=%d%n",
+            System.out.printf("Synthetic directory: rows=5000 format=%s bytes=%d elapsedMs=%d%n",
                     format, response.getContentAsByteArray().length, elapsedMillis);
         }
     }
