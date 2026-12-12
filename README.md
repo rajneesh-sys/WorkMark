@@ -149,6 +149,8 @@ Company administrators and HR can create employee logins using `POST /api/v1/aut
 
 ## Modules
 
+Read-only reporting is available under `/api/v1/reporting`. Workforce, recorded attendance and leave reports are tenant-scoped; managers see current direct reports and employees see only themselves. Upcoming leave and pending approval-scope reports are available; missing submission history produces unknown pending age, not zero. Authorized historical reports include inactive employees without changing operational attendance access; upcoming defaults to active employees. Department attribution and employee status are current, not historical. Authorized CSV/XLSX exports are bounded and audited; V18 adds audit events. Defaults and limitations are in the [API contract](docs/reporting/04-api-contract.md) and [OpenAPI](docs/reporting/openapi.yaml). New balance/utilization/turnaround reports and schedule/payroll analytics remain deferred. Export limits, dependencies and migration require production-like validation before release.
+
 | Module | Main routes |
 |---|---|
 | Auth | `/auth/login`, `/auth/activate`, `/auth/logout`, `/auth/me` |
