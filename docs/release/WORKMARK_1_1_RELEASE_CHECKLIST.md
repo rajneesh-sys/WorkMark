@@ -9,24 +9,29 @@ and no secret value or production employee data was retrieved.
 
 | Repository | Checked-out feature ref | Default branch | Verified state |
 |---|---|---|---|
-| Backend `rajneesh-sys/WorkMark` | `feature/WM-0001` at `b2b83d2` before this candidate update | `main` at `35b87bd` | Reporting APIs, CSV/XLSX exports, and V1–V18 migrations are present. Draft PR [#3](https://github.com/rajneesh-sys/WorkMark/pull/3) exists. |
+| Backend `rajneesh-sys/WorkMark` | `feature/WM-0001` at `d943a99` | `main` at `35b87bd` | Reporting APIs, CSV/XLSX exports, and V1–V18 migrations are present. Draft PR [#3](https://github.com/rajneesh-sys/WorkMark/pull/3) exists. |
 | Frontend `rajneesh-sys/Workmark-UI-proj` | PR head `WM-UI-0001` at `34066dd` | `main` at `4e8e148` | Reporting page, role-aware route/navigation, API services, and export download are present. Draft PR [#5](https://github.com/rajneesh-sys/Workmark-UI-proj/pull/5) exists. |
 
 No master execution tracker was found in either repository; the available
 session todo tracker was empty. This file is the consolidated release gate and
 operator runbook. Draft PRs exist for the backend [#3](https://github.com/rajneesh-sys/WorkMark/pull/3)
 and frontend [#5](https://github.com/rajneesh-sys/Workmark-UI-proj/pull/5).
-Neither has been merged. This candidate tightens the backend export defaults
-and updates its regression tests/contract and release evidence. Feature-branch
-CI must pass for the exact updated commit before review/merge. The workflows
-were checked: feature-branch/PR validation cannot run production deployment
-jobs.
+Neither has been merged. Backend commit `d943a99` tightens the export
+defaults and updates regression tests/contract and release evidence. Its
+build/test and Dependency-Check passed on both push run `49012583617` and PR
+run `49012587409`; publish and Azure deployment jobs were skipped. The
+workflows were checked: feature-branch/PR validation cannot run production
+deployment jobs.
 
 Verified repository-only evidence:
 
 * Backend `.\gradlew.bat test --no-daemon --console=plain --rerun-tasks` in an
   isolated worktree containing the current changes: **226 tests passed, 0
   failures, 0 errors, 0 skipped**.
+* Backend GitHub CI for `d943a99`: build/test and production-image build passed
+  on both push run `49012583617` and PR run `49012587409`; dependency scans
+  were in progress at this update. Publish and Azure deployment jobs were
+  skipped.
 * Frontend `npm run typecheck`, `npm run lint`, production build, and serial
   `npm run test`: **202 tests passed** after the reporting export-timeout
   change. The production build passed with validated production URL variables.
@@ -36,11 +41,11 @@ Verified repository-only evidence:
 * Frontend `npm audit` and `npm audit --omit=dev`: **0 vulnerabilities** in
   each report. This does not replace backend runtime/development dependency
   coverage or live advisory-database freshness.
-* Backend Dependency-Check run `49003759831`: **0 reported vulnerabilities**.
-  The workflow maps `NVD_API_KEY`, but its masked value and database
-  freshness were not verified in retained evidence. Sonatype OSS Index was
-  disabled for missing credentials; no CVSS policy is configured. The scan
-  does not establish full dependency security coverage.
+* Backend Dependency-Check run `49012587409`: **0 reported vulnerabilities**.
+  Its job log shows a masked `NVD_API_KEY` was supplied, but NVD database
+  freshness was not verified. Sonatype OSS Index was disabled for missing
+  credentials; no CVSS policy is configured. The report artifact is attached
+  to the run. The scan does not establish full dependency security coverage.
 * A real local backend/frontend integration used synthetic accounts for all
   five roles. Authentication, report pages/filters/pagination, CSV/XLSX,
   tenant and manager boundaries, attendance/leave, account deactivation and
@@ -50,7 +55,9 @@ Verified repository-only evidence:
   200; requests above configured limits returned 413; with one permit, three
   concurrent exports returned `200, 429, 429`. Observed heap peaks were about
   144–165 MB of 259.5 MB and container peaks 479–503 MB of 1 GiB. Sampling
-  was sparse; these are indicative local measurements only.
+  was sparse; these are indicative local measurements only. Hikari reached 5
+  active connections of 10 with 0 pending in one synthetic run; reliable
+  sustained GC/CPU figures were not retained.
 * The measured normal workforce API p95 increased from 58 ms without exports
   to 193 ms during exports (+233%), above the provisional 25% degradation
   target. The target therefore **fails** and export limits remain provisional.
@@ -75,7 +82,7 @@ Verified repository-only evidence:
 
 | Blocker | Severity | Required evidence | Exact action | Copilot can resolve autonomously? | Product-owner intervention? |
 |---|---|---|---|---|---|
-| Candidate changes are not yet pushed and current-commit CI is absent | High | Both draft PRs green at the exact updated commits | Push the backend 5,000-row/one-permit defaults and tests to PR #3; verify PR CI. PR #5 checks already passed; do not merge without owner approval | Yes, publishing to feature branch is authorized | **Yes** for review/merge |
+| Release owner review and remaining evidence gates | High | Green exact-commit CI plus staging, performance, security and rollback evidence | Backend commit `d943a99` passed build/test, dependency scan and image build on push and PR runs; deployment/publication jobs were skipped. Frontend PR checks passed. Do not merge until the remaining gates are resolved | CI monitoring complete; remaining staging/policy gates need owner input | **Yes** |
 | Azure staging acceptance remains outstanding | High | Approved isolated staging URLs, five test roles, sanitized fixtures, HTTP/error evidence | Repeat the already-passed local synthetic integration against owner-provided staging; include migration, auth, tenant/manager boundaries, reports, exports, attendance/leave, suspension/deactivation, and errors | Only after owner provisions access and test accounts | **Yes** |
 | Export performance acceptance fails locally | High | Agreed API-latency target met on isolated staging at verified target capacity | Local p95 degraded 233% (58→193 ms) during exports against a provisional 25% ceiling. Diagnose in approved staging, measure heap/GC/RSS/CPU/pool pressure and either reduce limits/fix contention or obtain explicit SLO acceptance | Can investigate with approved isolated staging; cannot waive SLO | **Yes** |
 | Provisional export limits are not production-validated | High | Supported row/byte/concurrency limits measured at actual container/database capacity | Current 5,000 CSV/XLSX rows, 8 MiB, 50,000 scoped employees, one export per tenant/process and 30-second query timeout are conservative provisional defaults, not certified production limits. Repeat tests after staging performance issue is resolved | Can tune code after evidence; no live configuration changes | **Yes** |
@@ -279,9 +286,9 @@ production employee data or point staging at production.
 The backend workflow uses OWASP Dependency-Check against `runtimeClasspath`
 and uploads its HTML report. The Gradle configuration reads `NVD_API_KEY` from
 the environment; the GitHub Actions workflow maps the repository secret of
-that name. The latest scan reported zero vulnerabilities, but retained
-evidence does not establish NVD database freshness or confirm the masked
-secret value. Sonatype OSS Index was unavailable without credentials.
+that name. The latest scan reported zero vulnerabilities, and its job log shows a masked
+NVD key was supplied; retained evidence does not establish database
+freshness. Sonatype OSS Index was unavailable without credentials.
 Test/build dependencies are outside `runtimeClasspath`, and no CVSS threshold
 is configured.
 
