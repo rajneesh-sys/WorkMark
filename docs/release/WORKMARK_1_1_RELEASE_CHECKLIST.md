@@ -1,6 +1,6 @@
 # WorkMark 1.1 Release Checklist and Runbook
 
-**Status: NO-GO — release evidence and owner approvals remain open.**  
+**Status: NO-GO — release evidence and owner approvals remain open.**
 Prepared 2026-12-12 from the checked-out feature branches. No Azure account,
 staging target, production resource, database, secret value, or customer data
 was accessed.
