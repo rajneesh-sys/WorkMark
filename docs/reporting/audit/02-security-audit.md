@@ -22,26 +22,26 @@ Response metadata includes `no-store`, `nosniff`, fixed filenames and only `Cont
 
 ### F4A-001 — HIGH — Capacity and memory safety are not release-proven
 
-**Confidence:** High.  
-**Evidence:** Each export allocates an `8 MiB` default byte array immediately ([ExportBuffer.java:14](../../src/main/java/com/workmark/reporting/ExportBuffer.java#L14)); XLSX additionally allocates POI workbook structures ([ExportWriter.java:88](../../src/main/java/com/workmark/reporting/ExportWriter.java#L88)). The startup heuristic is only a coarse formula ([ExportProperties.java:41](../../src/main/java/com/workmark/reporting/ExportProperties.java#L41). The repository has no JFR/JMX/GC/RSS measurements for maximum-size exports.  
-**Impact:** A final file below the cap can still create materially larger transient heap and CPU pressure; concurrent exports can exhaust the container or degrade ordinary requests.  
-**Release block:** Yes. This is an evidence blocker, not an observed OOM.  
+**Confidence:** High.
+**Evidence:** Each export allocates an `8 MiB` default byte array immediately ([ExportBuffer.java:14](../../src/main/java/com/workmark/reporting/ExportBuffer.java#L14)); XLSX additionally allocates POI workbook structures ([ExportWriter.java:88](../../src/main/java/com/workmark/reporting/ExportWriter.java#L88)). The startup heuristic is only a coarse formula ([ExportProperties.java:41](../../src/main/java/com/workmark/reporting/ExportProperties.java#L41). The repository has no JFR/JMX/GC/RSS measurements for maximum-size exports.
+**Impact:** A final file below the cap can still create materially larger transient heap and CPU pressure; concurrent exports can exhaust the container or degrade ordinary requests.
+**Release block:** Yes. This is an evidence blocker, not an observed OOM.
 **Remediation/tests:** Run controlled 50,000-row CSV and 25,000-row XLSX tests with realistic Unicode/wide values at one, two and three concurrent requests. Capture heap/RSS/GC/CPU and normal API p95; set limits from measured headroom.
 
 ### F4A-002 — MEDIUM — Audit retention is policy-only
 
-**Confidence:** High.  
-**Evidence:** `auditRetentionDays` is validated but never used for deletion or archival ([ExportProperties.java:33](../../src/main/java/com/workmark/reporting/ExportProperties.java#L33)); V18 creates an indexed append-only table ([V18__report_export_audit.sql:1](../../src/main/resources/db/migration/V18__report_export_audit.sql#L1)).  
-**Impact:** Audit rows grow without bound, eventually increasing storage, index and query/backup cost.  
-**Release block:** Yes until an operational retention owner, capacity forecast and approved cleanup/archival procedure exist. Do not add destructive cleanup in Phase 4A.  
+**Confidence:** High.
+**Evidence:** `auditRetentionDays` is validated but never used for deletion or archival ([ExportProperties.java:33](../../src/main/java/com/workmark/reporting/ExportProperties.java#L33)); V18 creates an indexed append-only table ([V18__report_export_audit.sql:1](../../src/main/resources/db/migration/V18__report_export_audit.sql#L1)).
+**Impact:** Audit rows grow without bound, eventually increasing storage, index and query/backup cost.
+**Release block:** Yes until an operational retention owner, capacity forecast and approved cleanup/archival procedure exist. Do not add destructive cleanup in Phase 4A.
 **Remediation/tests:** Define a separately reviewed retention job or DBA procedure, least-privilege access, monitoring and restore behavior; test it against synthetic rows.
 
 ### F4A-003 — MEDIUM — Dependency vulnerability coverage is incomplete
 
-**Confidence:** High.  
-**Evidence:** The build scans only `runtimeClasspath` ([build.gradle.kts:54](../../build.gradle.kts#L54)); the local scan explicitly disabled Sonatype OSS Index because credentials were unavailable and has no configured CVSS failure threshold.  
-**Impact:** “Zero findings” does not establish zero vulnerabilities or complete transitive supply-chain coverage.  
-**Release block:** Yes until the accepted analyzer/data-source limitation is reviewed and a vulnerability policy is applied.  
+**Confidence:** High.
+**Evidence:** The build scans only `runtimeClasspath` ([build.gradle.kts:54](../../build.gradle.kts#L54)); the local scan explicitly disabled Sonatype OSS Index because credentials were unavailable and has no configured CVSS failure threshold.
+**Impact:** “Zero findings” does not establish zero vulnerabilities or complete transitive supply-chain coverage.
+**Release block:** Yes until the accepted analyzer/data-source limitation is reviewed and a vulnerability policy is applied.
 **Remediation/tests:** Run with current NVD data and approved OSS Index/Guide credentials in CI, review Apache POI/Commons CSV advisories, and enforce an agreed severity threshold without disabling analyzers.
 
 ## No confirmed bypasses

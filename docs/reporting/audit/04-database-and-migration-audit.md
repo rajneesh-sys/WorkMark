@@ -16,10 +16,10 @@ No representative `EXPLAIN (ANALYZE, BUFFERS)` evidence was produced in this aud
 
 ### F4A-004 — MEDIUM — V18 rollback and production migration evidence incomplete
 
-**Confidence:** High.  
-**Evidence:** V18 is additive and tested on fresh/populated test schemas, but no authorized staging backup/restore, checksum validation, old-application/new-schema compatibility, lock-duration or rollback rehearsal was available.  
-**Impact:** Reverting the application image alone may leave the database at V18; failure recovery could lose writes or leave audit/application compatibility unresolved.  
-**Release block:** Yes.  
+**Confidence:** High.
+**Evidence:** V18 is additive and tested on fresh/populated test schemas, but no authorized staging backup/restore, checksum validation, old-application/new-schema compatibility, lock-duration or rollback rehearsal was available.
+**Impact:** Reverting the application image alone may leave the database at V18; failure recovery could lose writes or leave audit/application compatibility unresolved.
+**Release block:** Yes.
 **Remediation/tests:** On a sanitized V17-like backup, rehearse V18 upgrade, verify `flyway_schema_history`, audit constraints/indexes, application startup and representative requests. Rehearse restore with the prior compatible image and explicitly document writes lost since backup. Do not edit historical migrations.
 
 ## Required database evidence
