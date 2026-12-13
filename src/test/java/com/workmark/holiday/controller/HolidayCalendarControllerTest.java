@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.MockBean;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -17,8 +17,10 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.*;
 
-import static org.hamcrest.Matchers.*;
 import static org.mockito.ArgumentMatchers.*;
+import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.notNullValue;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -128,8 +130,16 @@ public class HolidayCalendarControllerTest {
      */
     @Test
     void testPublishCalendarEndpoint() throws Exception {
-        HolidayCalendarDTO publishedDTO = testCalendarDTO.toBuilder()
+        HolidayCalendarDTO publishedDTO = HolidayCalendarDTO.builder()
+            .id(calendarId)
+            .companyId(companyId)
+            .calendarName("India 2026")
+            .year(2026)
             .status("PUBLISHED")
+            .effectiveFrom(LocalDate.of(2026, 1, 1))
+            .effectiveTo(LocalDate.of(2026, 12, 31))
+            .createdAt(OffsetDateTime.now())
+            .updatedAt(OffsetDateTime.now())
             .build();
         
         when(calendarService.publishCalendar(eq(calendarId), eq(companyId), any(UUID.class)))

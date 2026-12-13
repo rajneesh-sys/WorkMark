@@ -101,7 +101,6 @@ public class HolidayCalendarServiceTest {
             .effectiveTo(LocalDate.of(2026, 12, 31))
             .build();
         
-        when(calendarRepository.existsByCompanyIdAndYear(companyId, 2026)).thenReturn(false);
         when(calendarRepository.save(any(HolidayCalendar.class))).thenReturn(testCalendar);
         when(mapper.toDTO(testCalendar)).thenReturn(dto);
         
@@ -111,28 +110,34 @@ public class HolidayCalendarServiceTest {
         assertEquals("India 2026", result.getCalendarName());
         assertEquals(2026, result.getYear());
         
-        verify(calendarRepository).existsByCompanyIdAndYear(companyId, 2026);
         verify(calendarRepository).save(any(HolidayCalendar.class));
     }
     
     /**
-     * Test: Create calendar fails when calendar already exists for year
+     * Test: Create multiple calendars for same year is allowed
+     * (Location-specific or role-specific calendar support)
      */
     @Test
-    void testCreateCalendarDuplicateYear() {
+    void testCreateCalendarMultiplePerYear() {
         HolidayCalendarDTO dto = HolidayCalendarDTO.builder()
-            .calendarName("India 2026")
+            .calendarName("India 2026 - North Region")
             .year(2026)
             .effectiveFrom(LocalDate.of(2026, 1, 1))
+            .effectiveTo(LocalDate.of(2026, 12, 31))
             .build();
         
-        when(calendarRepository.existsByCompanyIdAndYear(companyId, 2026)).thenReturn(true);
+        when(calendarRepository.save(any(HolidayCalendar.class))).thenReturn(testCalendar);
+        when(mapper.toDTO(testCalendar)).thenReturn(dto);
         
-        assertThrows(InvalidHolidayException.class, () -> 
-            service.createCalendar(companyId, dto, userId)
-        );
-        
-        verify(calendarRepository, never()).save(any());
+        // Should allow creating multiple calendars for the same year
+        HolidayCalendarDTO result1 = service.createCalendar(companyId, dto, userId);
+        HolidayCalendarDTO result2 = service.createCalendar(companyId, dto, userId);
+
+        assertNotNull(result1);
+        assertNotNull(result2);
+
+        // Verify calendarRepository.save was called twice (no uniqueness check)
+        verify(calendarRepository, times(2)).save(any(HolidayCalendar.class));
     }
     
     /**
@@ -244,35 +249,39 @@ public class HolidayCalendarServiceTest {
     @Test
     void testIsHolidayExists() {
         LocalDate holidayDate = LocalDate.of(2026, 1, 26);
-        
+
+        when(calendarRepository.findById(testCalendar.getId())).thenReturn(Optional.of(testCalendar));
         when(holidayRepository.existsByCalendarIdAndHolidayDate(testCalendar.getId(), holidayDate))
             .thenReturn(true);
-        
-        boolean result = service.isHoliday(testCalendar.getId(), holidayDate);
-        
+
+        boolean result = service.isHoliday(testCalendar.getId(), testCalendar.getCompanyId(), holidayDate);
+
         assertTrue(result);
+        verify(calendarRepository).findById(testCalendar.getId());
         verify(holidayRepository).existsByCalendarIdAndHolidayDate(testCalendar.getId(), holidayDate);
     }
-    
+
     /**
      * Test: Check if date is a weekly off
      */
     @Test
     void testIsWeeklyOffExists() {
         LocalDate mondayDate = LocalDate.of(2026, 1, 5);  // Monday
-        
+
         WeeklyOffConfig config = WeeklyOffConfig.builder()
             .id(UUID.randomUUID())
             .calendar(testCalendar)
             .dayOfWeek(1)  // Monday
             .build();
-        
+
+        when(calendarRepository.findById(testCalendar.getId())).thenReturn(Optional.of(testCalendar));
         when(weeklyOffConfigRepository.findByCalendarId(testCalendar.getId()))
             .thenReturn(List.of(config));
-        
-        boolean result = service.isWeeklyOff(testCalendar.getId(), mondayDate);
-        
+
+        boolean result = service.isWeeklyOff(testCalendar.getId(), testCalendar.getCompanyId(), mondayDate);
+
         assertTrue(result);
+        verify(calendarRepository).findById(testCalendar.getId());
         verify(weeklyOffConfigRepository).findByCalendarId(testCalendar.getId());
     }
     

@@ -186,7 +186,7 @@ public class HolidayCalendarController {
         @PathVariable UUID calendarId,
         @PathVariable LocalDate date) {
         
-        boolean isHoliday = calendarService.isHoliday(calendarId, date);
+        boolean isHoliday = calendarService.isHoliday(calendarId, companyId, date);
         return ResponseEntity.ok(isHoliday);
     }
     
@@ -202,7 +202,7 @@ public class HolidayCalendarController {
         @PathVariable UUID calendarId,
         @PathVariable LocalDate date) {
         
-        boolean isWeeklyOff = calendarService.isWeeklyOff(calendarId, date);
+        boolean isWeeklyOff = calendarService.isWeeklyOff(calendarId, companyId, date);
         return ResponseEntity.ok(isWeeklyOff);
     }
     

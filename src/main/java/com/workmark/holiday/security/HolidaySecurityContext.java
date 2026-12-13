@@ -17,7 +17,9 @@ public class HolidaySecurityContext {
     
     /**
      * Get current authenticated user ID from Spring Security context
-     * Returns the user ID from authentication principal or generates placeholder if unavailable
+     * Requires authenticated user with proper principal
+     * @return UUID of authenticated user
+     * @throws SecurityException if user is not authenticated
      */
     public UUID getCurrentUserId() {
         try {
@@ -25,22 +27,29 @@ public class HolidaySecurityContext {
             
             if (auth == null || !auth.isAuthenticated()) {
                 log.warn("No authenticated user found in security context");
-                return UUID.fromString("00000000-0000-0000-0000-000000000000");
+                throw new SecurityException("User must be authenticated to access this resource");
             }
             
-            // If principal is a user object with getId(), use it
             Object principal = auth.getPrincipal();
             if (principal instanceof UserPrincipal) {
-                return ((UserPrincipal) principal).getUserId();
+                UUID userId = ((UserPrincipal) principal).getUserId();
+                if (userId != null) {
+                    return userId;
+                }
             }
             
-            // Fallback: return placeholder (indicates security context needs proper setup)
-            log.debug("Using placeholder UUID for user context; security context integration incomplete");
-            return UUID.fromString("00000000-0000-0000-0000-000000000000");
+            // If we reach here, authentication exists but principal is not properly configured
+            log.error("Authenticated user does not have UserPrincipal with userId. " +
+                     "Principal type: {}, Principal: {}",
+                     principal != null ? principal.getClass().getName() : "null",
+                     principal);
+            throw new SecurityException("User authentication does not contain required identity information");
             
+        } catch (SecurityException se) {
+            throw se;
         } catch (Exception e) {
             log.error("Error extracting user ID from security context", e);
-            return UUID.fromString("00000000-0000-0000-0000-000000000000");
+            throw new SecurityException("Failed to extract user identity from security context", e);
         }
     }
     

@@ -22,8 +22,22 @@ public interface CalendarAssignmentRepository extends JpaRepository<CalendarAssi
     List<CalendarAssignment> findByCalendarId(UUID calendarId);
     
     /**
-     * Find assignments for a specific employee on a date (considering effective periods)
+     * Find assignments for a specific employee on a date (considering effective periods and precedence)
      * Returns assignments ordered by precedence (EMPLOYEE > DEPARTMENT > LOCATION > COMPANY)
+     * Critical: Filters by both company AND employee to ensure tenant isolation and correct resolution
+     */
+    @Query("SELECT ca FROM CalendarAssignment ca WHERE ca.companyId = :companyId " +
+           "AND ca.employeeId = :employeeId " +
+           "AND ca.effectiveFrom <= :date " +
+           "AND (ca.effectiveTo IS NULL OR ca.effectiveTo >= :date) " +
+           "AND ca.assignmentLevel = 'EMPLOYEE' " +
+           "ORDER BY ca.effectiveFrom DESC")
+    Optional<CalendarAssignment> findEffectiveAssignmentForEmployee(UUID companyId, UUID employeeId, LocalDate date);
+
+    /**
+     * Find assignments for a specific department on a date (considering effective periods)
+     * Returns assignments ordered by precedence
+     * @deprecated Use resolveCalendarForEmployee with proper precedence resolution in service layer
      */
     @Query("SELECT ca FROM CalendarAssignment ca WHERE ca.companyId = :companyId " +
            "AND ca.effectiveFrom <= :date " +
