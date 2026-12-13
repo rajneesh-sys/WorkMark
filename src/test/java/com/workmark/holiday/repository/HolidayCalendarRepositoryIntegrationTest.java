@@ -82,7 +82,7 @@ public class HolidayCalendarRepositoryIntegrationTest {
         jdbc.update("DELETE FROM holiday_calendars");
         // Delete all companies created by tests (not just the current one)
         jdbc.update("DELETE FROM companies WHERE company_name LIKE 'Test Company%'");
-        
+
         // Create company record for this test (required by foreign key)
         jdbc.update("INSERT INTO companies (id, company_name, email, status, created_at, updated_at) " +
             "VALUES (?, ?, ?, 'ACTIVE', NOW(), NOW())",
@@ -274,7 +274,7 @@ public class HolidayCalendarRepositoryIntegrationTest {
         for (CalendarAssignment a : assignments) {
             System.out.println("  - " + a.getAssignmentLevel() + ": employeeId=" + a.getEmployeeId() + ", departmentId=" + a.getDepartmentId());
         }
-        
+
         assertEquals(2, assignments.size(), "Should find exactly 2 assignments");
 
         // First assignment should be EMPLOYEE (lowest precedence value = highest priority)
