@@ -36,14 +36,18 @@ public interface CalendarAssignmentRepository extends JpaRepository<CalendarAssi
 
     /**
      * Find assignments for a specific department on a date (considering effective periods)
-     * Returns assignments ordered by precedence
+     * Returns assignments ordered by precedence (EMPLOYEE < DEPARTMENT < LOCATION < COMPANY)
      * @deprecated Use resolveCalendarForEmployee with proper precedence resolution in service layer
      */
-    @Query("SELECT ca FROM CalendarAssignment ca WHERE ca.companyId = :companyId " +
-           "AND ca.effectiveFrom <= :date " +
-           "AND (ca.effectiveTo IS NULL OR ca.effectiveTo >= :date) " +
-           "AND ca.assignmentLevel IN ('EMPLOYEE', 'DEPARTMENT', 'LOCATION', 'COMPANY') " +
-           "ORDER BY ca.assignmentLevel ASC")
+    @Query(value = "SELECT * FROM calendar_assignments ca WHERE ca.company_id = ?1 " +
+           "AND ca.effective_from <= ?2 " +
+           "AND (ca.effective_to IS NULL OR ca.effective_to >= ?2) " +
+           "ORDER BY CASE ca.assignment_level " +
+           "  WHEN 'EMPLOYEE' THEN 1 " +
+           "  WHEN 'DEPARTMENT' THEN 2 " +
+           "  WHEN 'LOCATION' THEN 3 " +
+           "  WHEN 'COMPANY' THEN 4 " +
+           "END ASC", nativeQuery = true)
     List<CalendarAssignment> findEffectiveAssignmentsForDate(UUID companyId, LocalDate date);
 
     /**
