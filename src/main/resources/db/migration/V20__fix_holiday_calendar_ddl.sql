@@ -11,11 +11,11 @@
 
 -- Drop the existing invalid index constraint on holiday_calendars
 -- (V19 attempted to define this but it was syntactically invalid in CREATE TABLE)
-DROP CONSTRAINT IF EXISTS uq_calendar_company_year_status 
+DROP CONSTRAINT IF EXISTS uq_calendar_company_year_status
   ON holiday_calendars CASCADE;
 
 -- Drop the incorrectly defined expression-based constraint on weekly_off_configs
-DROP CONSTRAINT IF EXISTS uq_weekly_off_period 
+DROP CONSTRAINT IF EXISTS uq_weekly_off_period
   ON weekly_off_configs CASCADE;
 
 -- ============================================================================
@@ -24,8 +24,8 @@ DROP CONSTRAINT IF EXISTS uq_weekly_off_period
 -- Only one PUBLISHED calendar per company per year
 -- Allows multiple DRAFT/ARCHIVED calendars for same year
 -- Allows multiple PUBLISHED calendars for different years
-CREATE UNIQUE INDEX idx_uq_calendar_company_year_published 
-ON holiday_calendars (company_id, year) 
+CREATE UNIQUE INDEX idx_uq_calendar_company_year_published
+ON holiday_calendars (company_id, year)
 WHERE status = 'PUBLISHED';
 
 -- Note: No full UNIQUE(company_id, year) constraint
@@ -37,9 +37,9 @@ WHERE status = 'PUBLISHED';
 -- ============================================================================
 -- PostgreSQL requires separate index for expression-based uniqueness
 -- Uses COALESCE to handle NULL effective dates in uniqueness constraint
-CREATE UNIQUE INDEX idx_uq_weekly_off_period 
+CREATE UNIQUE INDEX idx_uq_weekly_off_period
 ON weekly_off_configs (
-  calendar_id, 
+  calendar_id,
   day_of_week,
   COALESCE(effective_from, '1900-01-01'::DATE),
   COALESCE(effective_to, '2999-12-31'::DATE)
@@ -59,18 +59,18 @@ BEGIN
     IF OLD.status = 'PUBLISHED' AND NEW.status = 'ARCHIVED' THEN
         RETURN NEW;
     END IF;
-    
+
     -- Allow DRAFT → PUBLISHED transition
     IF OLD.status = 'DRAFT' AND NEW.status = 'PUBLISHED' THEN
         RETURN NEW;
     END IF;
-    
+
     -- Prevent any other modifications to PUBLISHED calendars
     IF OLD.status = 'PUBLISHED' AND (OLD.* != NEW.* OR NEW.status != 'PUBLISHED') THEN
         RAISE EXCEPTION 'Cannot modify PUBLISHED holiday calendar %. Only ARCHIVED transition is allowed.', OLD.id
             USING ERRCODE = '23505';
     END IF;
-    
+
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
@@ -86,10 +86,8 @@ $$ LANGUAGE plpgsql;
 -- 5. PUBLISHED calendars cannot have their holiday/assignment definitions modified
 -- 6. All existing data in V19 tables is preserved
 
-COMMENT ON INDEX idx_uq_calendar_company_year_published 
+COMMENT ON INDEX idx_uq_calendar_company_year_published
   IS 'Partial index ensuring only one PUBLISHED calendar per company per year. Allows multiple DRAFT calendars.';
-  
-COMMENT ON INDEX idx_uq_weekly_off_period 
+
+COMMENT ON INDEX idx_uq_weekly_off_period
   IS 'Expression-based index for weekly-off uniqueness with NULL date handling';
-
-
