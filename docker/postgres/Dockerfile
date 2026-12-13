@@ -4,7 +4,8 @@ COPY init-app-user.sh /tmp/init-app-user.sh.tmp
 COPY init-app-user.sql /tmp/init-app-user.sql.tmp
 
 RUN for f in /tmp/init-app-user.sh.tmp /tmp/init-app-user.sql.tmp; do \
-      if head -c 3 "$f" | od -An -tx1 | grep -q 'ef bb bf'; then \
+      firstbyte=$(head -c 1 "$f" | xxd -p); \
+      if [ "$firstbyte" = "ef" ]; then \
         dd if="$f" of="$f.nobom" bs=1 skip=3; \
         mv "$f.nobom" "$f"; \
       fi; \
