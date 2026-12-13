@@ -8,6 +8,8 @@ import lombok.NoArgsConstructor;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 import com.fasterxml.jackson.databind.JsonNode;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 /**
  * Immutable audit log for all changes to holiday calendars.
@@ -38,9 +40,11 @@ public class HolidayCalendarAuditLog {
     @Column(nullable = false, columnDefinition = "UUID")
     private UUID changedBy;
 
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(columnDefinition = "jsonb")
     private JsonNode oldValues;
 
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(columnDefinition = "jsonb")
     private JsonNode newValues;
 
