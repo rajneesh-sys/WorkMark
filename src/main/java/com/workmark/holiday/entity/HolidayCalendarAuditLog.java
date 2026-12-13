@@ -23,37 +23,37 @@ import com.fasterxml.jackson.databind.JsonNode;
 @AllArgsConstructor
 @Builder
 public class HolidayCalendarAuditLog {
-    
+
     @Id
     @Column(columnDefinition = "UUID")
     private UUID id;
-    
+
     @Column(nullable = false, columnDefinition = "UUID")
     private UUID calendarId;
-    
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private AuditAction action;
-    
+
     @Column(nullable = false, columnDefinition = "UUID")
     private UUID changedBy;
-    
+
     @Column(columnDefinition = "jsonb")
     private JsonNode oldValues;
-    
+
     @Column(columnDefinition = "jsonb")
     private JsonNode newValues;
-    
+
     @Column(nullable = false)
     private OffsetDateTime createdAt;
-    
+
     public enum AuditAction {
         CREATE,
         UPDATE,
         PUBLISH,
         ARCHIVE
     }
-    
+
     @PrePersist
     protected void onCreate() {
         if (id == null) {

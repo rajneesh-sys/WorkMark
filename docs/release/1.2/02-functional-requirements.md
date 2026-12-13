@@ -1,7 +1,7 @@
 # WorkMark Release 1.2 — Functional Requirements
 
-**Document Version:** 1.0  
-**Date:** 2026-12-13  
+**Document Version:** 1.0
+**Date:** 2026-12-13
 **Status:** Phase 0 — Read-only Audit
 
 ---
@@ -16,8 +16,8 @@ This document details the functional requirements for WorkMark Release 1.2: Holi
 
 ### 1.1 Holiday Definition
 
-**Entity:** Holiday  
-**Scope:** Company-wide or location-specific  
+**Entity:** Holiday
+**Scope:** Company-wide or location-specific
 **Attributes:**
 - Holiday name (e.g., "New Year", "Republic Day")
 - Holiday date (DATE in company timezone)
@@ -39,8 +39,8 @@ This document details the functional requirements for WorkMark Release 1.2: Holi
 
 ### 1.2 Holiday Calendar Management
 
-**Entity:** Holiday Calendar  
-**Scope:** Per company, year-wise  
+**Entity:** Holiday Calendar
+**Scope:** Per company, year-wise
 **Attributes:**
 - Calendar name (e.g., "India 2026", "Singapore 2026")
 - Year (INT, e.g., 2026)
@@ -62,8 +62,8 @@ This document details the functional requirements for WorkMark Release 1.2: Holi
 
 ### 1.3 Weekly Off Management
 
-**Entity:** Weekly Off Configuration  
-**Scope:** Per holiday calendar (or company-wide default)  
+**Entity:** Weekly Off Configuration
+**Scope:** Per holiday calendar (or company-wide default)
 **Attributes:**
 - Day of week (enum): MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY
 - Applicable date range (from date, to date, or null for always)
@@ -135,7 +135,7 @@ This document details the functional requirements for WorkMark Release 1.2: Holi
 
 ### 1.8 Calendar Versioning for History
 
-**Requirement:** Preserve historical holiday definitions  
+**Requirement:** Preserve historical holiday definitions
 **Mechanism:**
 - Each published calendar is immutable
 - Holiday records retain effective_date and expiry_date
@@ -148,10 +148,10 @@ This document details the functional requirements for WorkMark Release 1.2: Holi
 
 ### 2.1 Custom Leave Types
 
-**Current:** 4 fixed types (CASUAL, SICK, EARNED, UNPAID)  
+**Current:** 4 fixed types (CASUAL, SICK, EARNED, UNPAID)
 **Enhancement:** Custom leave types per company
 
-**Entity:** Leave Type  
+**Entity:** Leave Type
 **Attributes:**
 - Leave type code (e.g., "CASUAL", "SICK", "CL", "SL", "EL", "UL", "LWP", "CTO", "CO")
 - Display name (e.g., "Casual Leave", "Sick Leave")
@@ -168,7 +168,7 @@ This document details the functional requirements for WorkMark Release 1.2: Holi
 
 ### 2.2 Leave Policy Structure
 
-**Entity:** Leave Policy  
+**Entity:** Leave Policy
 **Attributes:**
 - Policy ID (UUID)
 - Company ID (FK)
@@ -221,7 +221,7 @@ This document details the functional requirements for WorkMark Release 1.2: Holi
 
 ### 2.4 Employee-Policy Assignment
 
-**Entity:** Leave Policy Assignment  
+**Entity:** Leave Policy Assignment
 **Attributes:**
 - Assignment ID (UUID)
 - Employee ID (FK)
@@ -245,10 +245,10 @@ This document details the functional requirements for WorkMark Release 1.2: Holi
 
 **Balance Calculation:**
 ```
-Current Balance = SUM(delta_days) 
-  WHERE employee_id = X 
-  AND leave_type = Y 
-  AND effective_at <= NOW 
+Current Balance = SUM(delta_days)
+  WHERE employee_id = X
+  AND leave_type = Y
+  AND effective_at <= NOW
   AND (expires_at IS NULL OR expires_at > NOW)
   AND NOT expired_by_policy
 ```
@@ -278,7 +278,7 @@ Current Balance = SUM(delta_days)
 
 **Scheduled Accrual (Idempotent Implementation):**
 
-**Trigger:** Scheduled job (daily/monthly)  
+**Trigger:** Scheduled job (daily/monthly)
 **Process:**
 1. Query employees where policy.monthly_accrual > 0 and effective_from <= today
 2. For each employee and applicable leave type:
@@ -343,7 +343,7 @@ pro_rata_amount = monthly_accrual * (days_worked_in_month / days_in_month)
 
 ### 3.1 Attendance Policy Entity
 
-**Entity:** Attendance Policy  
+**Entity:** Attendance Policy
 **Attributes:**
 - Policy ID (UUID)
 - Company ID (FK)
@@ -373,7 +373,7 @@ pro_rata_amount = monthly_accrual * (days_worked_in_month / days_in_month)
 
 **NOT implemented in 1.2, but designed for extensibility:**
 
-**Entity:** Shift  
+**Entity:** Shift
 **Attributes:**
 - Shift ID, company ID, name
 - Start time, end time (across date boundary if overnight)
@@ -483,7 +483,7 @@ Given: attendance_date, employee_id, company_id, check_in_time, check_out_time
 - `TECHNICAL_ISSUE` — System malfunction or data loss
 - `OTHER` — Miscellaneous reason (requires detailed comment)
 
-**Entity:** Regularization Request  
+**Entity:** Regularization Request
 **Attributes:**
 - Request ID (UUID)
 - Company ID, employee ID (FKs)
@@ -802,5 +802,5 @@ Given: attendance_date, employee_id, company_id, check_in_time, check_out_time
 
 ---
 
-**Document prepared by:** Copilot Principal Software Architect  
+**Document prepared by:** Copilot Principal Software Architect
 **Next Step:** Approval of requirements before Technical Design begins

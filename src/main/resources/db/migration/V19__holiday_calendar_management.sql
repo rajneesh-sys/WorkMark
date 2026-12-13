@@ -56,7 +56,7 @@ CREATE TABLE weekly_off_configs (
         CHECK (day_of_week BETWEEN 1 AND 7),
     effective_from DATE,
     effective_to DATE,
-    CONSTRAINT uq_weekly_off_period UNIQUE (calendar_id, day_of_week, 
+    CONSTRAINT uq_weekly_off_period UNIQUE (calendar_id, day_of_week,
         COALESCE(effective_from, '1900-01-01'::DATE), COALESCE(effective_to, '2999-12-31'::DATE))
 );
 
@@ -128,12 +128,12 @@ BEGIN
     SELECT status INTO calendar_status
     FROM holiday_calendars
     WHERE id = COALESCE(OLD.calendar_id, NEW.calendar_id);
-    
+
     IF calendar_status = 'PUBLISHED' THEN
         RAISE EXCEPTION 'Cannot modify holidays in a PUBLISHED calendar. Create a new calendar version.'
             USING ERRCODE = '23505';
     END IF;
-    
+
     RETURN COALESCE(NEW, OLD);
 END;
 $$ LANGUAGE plpgsql;
@@ -166,7 +166,7 @@ BEGIN
             AND id != COALESCE(OLD.id, NEW.id)
             AND (effective_to IS NULL OR effective_to >= NEW.effective_from)
             AND (NEW.effective_to IS NULL OR effective_from <= NEW.effective_to);
-        
+
         IF existing_count > 0 THEN
             RAISE EXCEPTION 'Only one COMPANY-level assignment allowed per calendar'
                 USING ERRCODE = '23505';
@@ -244,7 +244,7 @@ JOIN holiday_calendars hc ON ca.calendar_id = hc.id
 WHERE ca.assignment_level IN ('EMPLOYEE', 'DEPARTMENT', 'LOCATION', 'COMPANY')
     AND ca.effective_from <= CURRENT_DATE
     AND (ca.effective_to IS NULL OR ca.effective_to >= CURRENT_DATE)
-ORDER BY ca.employee_id, ca.effective_from, 
+ORDER BY ca.employee_id, ca.effective_from,
     CASE ca.assignment_level
         WHEN 'EMPLOYEE' THEN 1
         WHEN 'DEPARTMENT' THEN 2

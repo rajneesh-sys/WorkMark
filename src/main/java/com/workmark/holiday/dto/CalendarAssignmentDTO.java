@@ -24,13 +24,13 @@ public class CalendarAssignmentDTO {
     private UUID departmentId;
     private UUID locationId;
     private UUID companyId;
-    
+
     @JsonFormat(pattern = "yyyy-MM-dd")
     private LocalDate effectiveFrom;
-    
+
     @JsonFormat(pattern = "yyyy-MM-dd")
     private LocalDate effectiveTo;
-    
+
     private String assignmentLevel;  // EMPLOYEE, DEPARTMENT, LOCATION, COMPANY
     private UUID assignedBy;
     private OffsetDateTime createdAt;

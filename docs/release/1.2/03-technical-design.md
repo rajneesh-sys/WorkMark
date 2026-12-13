@@ -1,7 +1,7 @@
 # WorkMark Release 1.2 — Technical Design
 
-**Document Version:** 1.0  
-**Date:** 2026-12-13  
+**Document Version:** 1.0
+**Date:** 2026-12-13
 **Status:** Phase 0 — Read-only Audit
 
 ---
@@ -577,18 +577,18 @@ src/features/attendance/
 **Opening Balances (V20):**
 ```sql
 INSERT INTO leave_balance_entries (
-    id, company_id, employee_id, leave_type, transaction_type, 
+    id, company_id, employee_id, leave_type, transaction_type,
     delta_days, reason, effective_at, created_at
 )
-SELECT 
+SELECT
     uuid_generate_v4(),
     c.id,
     e.id,
     'CASUAL',
     'ALLOCATION',
     -- Calculate current balance from existing ledger
-    (SELECT COALESCE(SUM(delta_days), 0) 
-     FROM leave_balance_entries 
+    (SELECT COALESCE(SUM(delta_days), 0)
+     FROM leave_balance_entries
      WHERE employee_id = e.id AND leave_type = 'CASUAL'),
     'Opening balance from Release 1.1',
     NOW(),

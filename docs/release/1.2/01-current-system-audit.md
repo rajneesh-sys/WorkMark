@@ -1,7 +1,7 @@
 # WorkMark Release 1.2 — Current System Audit
 
-**Document Version:** 1.0  
-**Date:** 2026-12-13  
+**Document Version:** 1.0
+**Date:** 2026-12-13
 **Status:** Phase 0 — Read-only Audit (IN PROGRESS)
 
 ---
@@ -783,6 +783,6 @@ Current balance = SUM of all delta_days where effective_at <= now AND (expires_a
 
 ---
 
-**Document prepared by:** Copilot Principal Software Architect  
-**Awaiting approval:** rajneesh-sys  
+**Document prepared by:** Copilot Principal Software Architect
+**Awaiting approval:** rajneesh-sys
 **Next action:** Review audit findings and approve technical design before Phase 1 implementation begins.

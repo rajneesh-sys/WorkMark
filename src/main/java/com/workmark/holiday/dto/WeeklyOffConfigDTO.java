@@ -20,17 +20,17 @@ import java.util.UUID;
 public class WeeklyOffConfigDTO {
     private UUID id;
     private UUID calendarId;
-    
+
     @NotNull(message = "Day of week is required")
     @Min(value = 1, message = "Day of week must be between 1 and 7")
     @Max(value = 7, message = "Day of week must be between 1 and 7")
     private Integer dayOfWeek;  // 1=Monday, ..., 7=Sunday
-    
+
     @JsonFormat(pattern = "yyyy-MM-dd")
     private LocalDate effectiveFrom;
-    
+
     @JsonFormat(pattern = "yyyy-MM-dd")
     private LocalDate effectiveTo;
-    
+
     private String dayName;  // For convenience in response (read-only)
 }

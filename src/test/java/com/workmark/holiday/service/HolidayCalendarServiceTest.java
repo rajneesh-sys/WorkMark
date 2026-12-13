@@ -29,38 +29,38 @@ import static org.mockito.Mockito.*;
  */
 @ExtendWith(MockitoExtension.class)
 public class HolidayCalendarServiceTest {
-    
+
     @Mock
     private HolidayCalendarRepository calendarRepository;
-    
+
     @Mock
     private HolidayRepository holidayRepository;
-    
+
     @Mock
     private WeeklyOffConfigRepository weeklyOffConfigRepository;
-    
+
     @Mock
     private CalendarAssignmentRepository assignmentRepository;
-    
+
     @Mock
     private HolidayCalendarAuditLogRepository auditRepository;
-    
+
     @Mock
     private HolidayCalendarMapper mapper;
-    
+
     @InjectMocks
     private HolidayCalendarService service;
-    
+
     private UUID companyId;
     private UUID userId;
     private HolidayCalendar testCalendar;
     private Holiday testHoliday;
-    
+
     @BeforeEach
     void setUp() {
         companyId = UUID.randomUUID();
         userId = UUID.randomUUID();
-        
+
         testCalendar = HolidayCalendar.builder()
             .id(UUID.randomUUID())
             .companyId(companyId)
@@ -77,7 +77,7 @@ public class HolidayCalendarServiceTest {
             .weeklyOffConfigs(new HashSet<>())
             .assignments(new HashSet<>())
             .build();
-        
+
         testHoliday = Holiday.builder()
             .id(UUID.randomUUID())
             .calendar(testCalendar)
@@ -88,7 +88,7 @@ public class HolidayCalendarServiceTest {
             .createdAt(OffsetDateTime.now())
             .build();
     }
-    
+
     /**
      * Test: Create calendar successfully
      */
@@ -100,19 +100,19 @@ public class HolidayCalendarServiceTest {
             .effectiveFrom(LocalDate.of(2026, 1, 1))
             .effectiveTo(LocalDate.of(2026, 12, 31))
             .build();
-        
+
         when(calendarRepository.save(any(HolidayCalendar.class))).thenReturn(testCalendar);
         when(mapper.toDTO(testCalendar)).thenReturn(dto);
-        
+
         HolidayCalendarDTO result = service.createCalendar(companyId, dto, userId);
-        
+
         assertNotNull(result);
         assertEquals("India 2026", result.getCalendarName());
         assertEquals(2026, result.getYear());
-        
+
         verify(calendarRepository).save(any(HolidayCalendar.class));
     }
-    
+
     /**
      * Test: Create multiple calendars for same year is allowed
      * (Location-specific or role-specific calendar support)
@@ -125,10 +125,10 @@ public class HolidayCalendarServiceTest {
             .effectiveFrom(LocalDate.of(2026, 1, 1))
             .effectiveTo(LocalDate.of(2026, 12, 31))
             .build();
-        
+
         when(calendarRepository.save(any(HolidayCalendar.class))).thenReturn(testCalendar);
         when(mapper.toDTO(testCalendar)).thenReturn(dto);
-        
+
         // Should allow creating multiple calendars for the same year
         HolidayCalendarDTO result1 = service.createCalendar(companyId, dto, userId);
         HolidayCalendarDTO result2 = service.createCalendar(companyId, dto, userId);
@@ -139,40 +139,40 @@ public class HolidayCalendarServiceTest {
         // Verify calendarRepository.save was called twice (no uniqueness check)
         verify(calendarRepository, times(2)).save(any(HolidayCalendar.class));
     }
-    
+
     /**
      * Test: Publish calendar successfully
      */
     @Test
     void testPublishCalendarSuccess() {
         testCalendar.getHolidays().add(testHoliday);  // Add at least one holiday
-        
+
         when(calendarRepository.findById(testCalendar.getId())).thenReturn(Optional.of(testCalendar));
         when(calendarRepository.save(any(HolidayCalendar.class))).thenReturn(testCalendar);
         when(mapper.toDTO(testCalendar)).thenReturn(HolidayCalendarDTO.builder().build());
-        
+
         HolidayCalendarDTO result = service.publishCalendar(testCalendar.getId(), companyId, userId);
-        
+
         assertNotNull(result);
         assertEquals(HolidayCalendar.CalendarStatus.PUBLISHED, testCalendar.getStatus());
-        
+
         verify(calendarRepository).save(any(HolidayCalendar.class));
     }
-    
+
     /**
      * Test: Publish fails when calendar has no holidays
      */
     @Test
     void testPublishCalendarNoHolidays() {
         when(calendarRepository.findById(testCalendar.getId())).thenReturn(Optional.of(testCalendar));
-        
+
         assertThrows(InvalidHolidayException.class, () ->
             service.publishCalendar(testCalendar.getId(), companyId, userId)
         );
-        
+
         verify(calendarRepository, never()).save(any());
     }
-    
+
     /**
      * Test: Add holiday successfully
      */
@@ -184,43 +184,43 @@ public class HolidayCalendarServiceTest {
             .holidayType("MANDATORY")
             .description("National holiday")
             .build();
-        
+
         when(calendarRepository.findById(testCalendar.getId())).thenReturn(Optional.of(testCalendar));
         when(holidayRepository.existsByCalendarIdAndHolidayDate(testCalendar.getId(), holidayDto.getHolidayDate()))
             .thenReturn(false);
         when(holidayRepository.save(any(Holiday.class))).thenReturn(testHoliday);
         when(mapper.toDTO(testHoliday)).thenReturn(holidayDto);
-        
+
         HolidayDTO result = service.addHoliday(testCalendar.getId(), companyId, holidayDto);
-        
+
         assertNotNull(result);
         assertEquals("Republic Day", result.getHolidayName());
-        
+
         verify(holidayRepository).save(any(Holiday.class));
     }
-    
+
     /**
      * Test: Add holiday fails when calendar is not editable (published)
      */
     @Test
     void testAddHolidayToPublishedCalendarFails() {
         testCalendar.setStatus(HolidayCalendar.CalendarStatus.PUBLISHED);
-        
+
         HolidayDTO holidayDto = HolidayDTO.builder()
             .holidayDate(LocalDate.of(2026, 1, 26))
             .holidayName("Republic Day")
             .holidayType("MANDATORY")
             .build();
-        
+
         when(calendarRepository.findById(testCalendar.getId())).thenReturn(Optional.of(testCalendar));
-        
+
         assertThrows(CalendarNotEditableException.class, () ->
             service.addHoliday(testCalendar.getId(), companyId, holidayDto)
         );
-        
+
         verify(holidayRepository, never()).save(any());
     }
-    
+
     /**
      * Test: Add holiday fails on duplicate date
      */
@@ -231,18 +231,18 @@ public class HolidayCalendarServiceTest {
             .holidayName("Republic Day")
             .holidayType("MANDATORY")
             .build();
-        
+
         when(calendarRepository.findById(testCalendar.getId())).thenReturn(Optional.of(testCalendar));
         when(holidayRepository.existsByCalendarIdAndHolidayDate(testCalendar.getId(), holidayDto.getHolidayDate()))
             .thenReturn(true);
-        
+
         assertThrows(InvalidHolidayException.class, () ->
             service.addHoliday(testCalendar.getId(), companyId, holidayDto)
         );
-        
+
         verify(holidayRepository, never()).save(any());
     }
-    
+
     /**
      * Test: Check if date is a holiday
      */
@@ -284,35 +284,35 @@ public class HolidayCalendarServiceTest {
         verify(calendarRepository).findById(testCalendar.getId());
         verify(weeklyOffConfigRepository).findByCalendarId(testCalendar.getId());
     }
-    
+
     /**
      * Test: Get calendar not found
      */
     @Test
     void testGetCalendarNotFound() {
         UUID calendarId = UUID.randomUUID();
-        
+
         when(calendarRepository.findById(calendarId)).thenReturn(Optional.empty());
-        
+
         assertThrows(CalendarNotFoundException.class, () ->
             service.getCalendar(calendarId, companyId)
         );
     }
-    
+
     /**
      * Test: Unauthorized access to calendar
      */
     @Test
     void testGetCalendarUnauthorized() {
         UUID otherCompanyId = UUID.randomUUID();
-        
+
         when(calendarRepository.findById(testCalendar.getId())).thenReturn(Optional.of(testCalendar));
-        
+
         assertThrows(SecurityException.class, () ->
             service.getCalendar(testCalendar.getId(), otherCompanyId)
         );
     }
-    
+
     /**
      * Test: Archive calendar successfully
      */
@@ -321,12 +321,12 @@ public class HolidayCalendarServiceTest {
         when(calendarRepository.findById(testCalendar.getId())).thenReturn(Optional.of(testCalendar));
         when(calendarRepository.save(any(HolidayCalendar.class))).thenReturn(testCalendar);
         when(mapper.toDTO(testCalendar)).thenReturn(HolidayCalendarDTO.builder().build());
-        
+
         HolidayCalendarDTO result = service.archiveCalendar(testCalendar.getId(), companyId, userId);
-        
+
         assertNotNull(result);
         assertEquals(HolidayCalendar.CalendarStatus.ARCHIVED, testCalendar.getStatus());
-        
+
         verify(calendarRepository).save(any(HolidayCalendar.class));
     }
 }

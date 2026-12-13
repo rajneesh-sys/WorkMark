@@ -32,10 +32,10 @@ import java.util.UUID;
 @Slf4j
 @Tag(name = "Holiday Calendars", description = "Holiday calendar management APIs")
 public class HolidayCalendarController {
-    
+
     private final HolidayCalendarService calendarService;
     private final HolidaySecurityContext securityContext;
-    
+
     /**
      * Create a new holiday calendar
      */
@@ -49,12 +49,12 @@ public class HolidayCalendarController {
     public ResponseEntity<HolidayCalendarDTO> createCalendar(
         @PathVariable UUID companyId,
         @RequestBody @Valid HolidayCalendarDTO dto) {
-        
+
         UUID userId = securityContext.getCurrentUserId();
         HolidayCalendarDTO created = calendarService.createCalendar(companyId, dto, userId);
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
-    
+
     /**
      * Get calendar by ID
      */
@@ -67,11 +67,11 @@ public class HolidayCalendarController {
     public ResponseEntity<HolidayCalendarDTO> getCalendar(
         @PathVariable UUID companyId,
         @PathVariable UUID calendarId) {
-        
+
         HolidayCalendarDTO calendar = calendarService.getCalendar(calendarId, companyId);
         return ResponseEntity.ok(calendar);
     }
-    
+
     /**
      * Get all calendars for company
      */
@@ -81,11 +81,11 @@ public class HolidayCalendarController {
     @ApiResponse(responseCode = "200", description = "Calendars retrieved")
     public ResponseEntity<List<HolidayCalendarDTO>> listCalendars(
         @PathVariable UUID companyId) {
-        
+
         List<HolidayCalendarDTO> calendars = calendarService.getCompanyCalendars(companyId);
         return ResponseEntity.ok(calendars);
     }
-    
+
     /**
      * Get active calendar for company on a specific date
      */
@@ -96,13 +96,13 @@ public class HolidayCalendarController {
     public ResponseEntity<?> getActiveCalendar(
         @PathVariable UUID companyId,
         @RequestParam(required = false) LocalDate date) {
-        
+
         LocalDate targetDate = date != null ? date : LocalDate.now();
         return calendarService.getActiveCalendar(companyId, targetDate)
             .map(ResponseEntity::ok)
             .orElse(ResponseEntity.noContent().build());
     }
-    
+
     /**
      * Publish calendar - transitions from DRAFT to PUBLISHED
      */
@@ -116,12 +116,12 @@ public class HolidayCalendarController {
     public ResponseEntity<HolidayCalendarDTO> publishCalendar(
         @PathVariable UUID companyId,
         @PathVariable UUID calendarId) {
-        
+
         UUID userId = securityContext.getCurrentUserId();
         HolidayCalendarDTO published = calendarService.publishCalendar(calendarId, companyId, userId);
         return ResponseEntity.ok(published);
     }
-    
+
     /**
      * Archive calendar
      */
@@ -134,12 +134,12 @@ public class HolidayCalendarController {
     public ResponseEntity<HolidayCalendarDTO> archiveCalendar(
         @PathVariable UUID companyId,
         @PathVariable UUID calendarId) {
-        
+
         UUID userId = securityContext.getCurrentUserId();
         HolidayCalendarDTO archived = calendarService.archiveCalendar(calendarId, companyId, userId);
         return ResponseEntity.ok(archived);
     }
-    
+
     /**
      * Add holiday to calendar
      */
@@ -154,11 +154,11 @@ public class HolidayCalendarController {
         @PathVariable UUID companyId,
         @PathVariable UUID calendarId,
         @RequestBody @Valid HolidayDTO dto) {
-        
+
         HolidayDTO created = calendarService.addHoliday(calendarId, companyId, dto);
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
-    
+
     /**
      * Get all holidays for calendar
      */
@@ -169,11 +169,11 @@ public class HolidayCalendarController {
     public ResponseEntity<List<HolidayDTO>> getHolidays(
         @PathVariable UUID companyId,
         @PathVariable UUID calendarId) {
-        
+
         List<HolidayDTO> holidays = calendarService.getHolidaysForCalendar(calendarId, companyId);
         return ResponseEntity.ok(holidays);
     }
-    
+
     /**
      * Check if a date is a holiday
      */
@@ -185,11 +185,11 @@ public class HolidayCalendarController {
         @PathVariable UUID companyId,
         @PathVariable UUID calendarId,
         @PathVariable LocalDate date) {
-        
+
         boolean isHoliday = calendarService.isHoliday(calendarId, companyId, date);
         return ResponseEntity.ok(isHoliday);
     }
-    
+
     /**
      * Check if a date is a weekly off
      */
@@ -201,11 +201,11 @@ public class HolidayCalendarController {
         @PathVariable UUID companyId,
         @PathVariable UUID calendarId,
         @PathVariable LocalDate date) {
-        
+
         boolean isWeeklyOff = calendarService.isWeeklyOff(calendarId, companyId, date);
         return ResponseEntity.ok(isWeeklyOff);
     }
-    
+
     /**
      * Add weekly off configuration
      */
@@ -219,11 +219,11 @@ public class HolidayCalendarController {
         @PathVariable UUID companyId,
         @PathVariable UUID calendarId,
         @RequestBody @Valid WeeklyOffConfigDTO dto) {
-        
+
         WeeklyOffConfigDTO created = calendarService.addWeeklyOff(calendarId, companyId, dto);
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
-    
+
     /**
      * Assign calendar to employee
      */
@@ -238,14 +238,14 @@ public class HolidayCalendarController {
         @PathVariable UUID calendarId,
         @PathVariable UUID employeeId,
         @RequestBody CalendarAssignmentDTO dto) {
-        
+
         UUID userId = securityContext.getCurrentUserId();
         CalendarAssignmentDTO assignment = calendarService.assignCalendarToEmployee(
             calendarId, companyId, employeeId, dto, userId
         );
         return ResponseEntity.status(HttpStatus.CREATED).body(assignment);
     }
-    
+
     /**
      * Get audit log for calendar
      */
@@ -257,7 +257,7 @@ public class HolidayCalendarController {
     public ResponseEntity<List<HolidayCalendarAuditLog>> getAuditLog(
         @PathVariable UUID companyId,
         @PathVariable UUID calendarId) {
-        
+
         List<HolidayCalendarAuditLog> auditLog = calendarService.getAuditLog(calendarId, companyId);
         return ResponseEntity.ok(auditLog);
     }

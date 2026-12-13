@@ -12,12 +12,12 @@ import java.util.UUID;
  */
 @Repository
 public interface HolidayCalendarAuditLogRepository extends JpaRepository<HolidayCalendarAuditLog, UUID> {
-    
+
     /**
      * Find all audit logs for a calendar, ordered by creation date descending
      */
     List<HolidayCalendarAuditLog> findByCalendarIdOrderByCreatedAtDesc(UUID calendarId);
-    
+
     /**
      * Count audit entries for a calendar
      */

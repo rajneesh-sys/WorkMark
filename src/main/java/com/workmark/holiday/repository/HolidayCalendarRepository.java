@@ -16,26 +16,26 @@ import java.util.UUID;
  */
 @Repository
 public interface HolidayCalendarRepository extends JpaRepository<HolidayCalendar, UUID> {
-    
+
     /**
      * Find published calendar for a company in a specific year
      */
     Optional<HolidayCalendar> findByCompanyIdAndYearAndStatus(
-        UUID companyId, 
-        Integer year, 
+        UUID companyId,
+        Integer year,
         HolidayCalendar.CalendarStatus status
     );
-    
+
     /**
      * Find all calendars for a company
      */
     List<HolidayCalendar> findByCompanyIdOrderByYearDesc(UUID companyId);
-    
+
     /**
      * Find all calendars for a company in a specific year
      */
     List<HolidayCalendar> findByCompanyIdAndYear(UUID companyId, Integer year);
-    
+
     /**
      * Find active (PUBLISHED) calendars for a company within effective date range
      */
@@ -45,15 +45,15 @@ public interface HolidayCalendarRepository extends JpaRepository<HolidayCalendar
            "AND (hc.effectiveTo IS NULL OR hc.effectiveTo >= :date) " +
            "ORDER BY hc.year DESC LIMIT 1")
     Optional<HolidayCalendar> findActiveCalendarForDate(UUID companyId, LocalDate date);
-    
+
     /**
      * Find all published calendars for a company
      */
     List<HolidayCalendar> findByCompanyIdAndStatus(
-        UUID companyId, 
+        UUID companyId,
         HolidayCalendar.CalendarStatus status
     );
-    
+
     /**
      * Check if calendar exists for company and year
      */

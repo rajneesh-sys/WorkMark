@@ -25,60 +25,60 @@ import java.util.*;
 @AllArgsConstructor
 @Builder
 public class HolidayCalendar {
-    
+
     @Id
     @Column(columnDefinition = "UUID")
     private UUID id;
-    
+
     @Column(nullable = false, columnDefinition = "UUID")
     private UUID companyId;
-    
+
     @Column(nullable = false, length = 200)
     private String calendarName;
-    
+
     @Column(nullable = false)
     private Integer year;
-    
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private CalendarStatus status;
-    
+
     @Column(nullable = false)
     private LocalDate effectiveFrom;
-    
+
     @Column
     private LocalDate effectiveTo;
-    
+
     @Column(nullable = false, columnDefinition = "UUID")
     private UUID createdBy;
-    
+
     @Column(nullable = false, columnDefinition = "UUID")
     private UUID updatedBy;
-    
+
     @Column(nullable = false)
     private OffsetDateTime createdAt;
-    
+
     @Column(nullable = false)
     private OffsetDateTime updatedAt;
-    
+
     @OneToMany(mappedBy = "calendar", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     @lombok.Builder.Default
     private Set<Holiday> holidays = new HashSet<>();
-    
+
     @OneToMany(mappedBy = "calendar", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     @lombok.Builder.Default
     private Set<WeeklyOffConfig> weeklyOffConfigs = new HashSet<>();
-    
+
     @OneToMany(mappedBy = "calendar", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     @lombok.Builder.Default
     private Set<CalendarAssignment> assignments = new HashSet<>();
-    
+
     public enum CalendarStatus {
         DRAFT,      // Calendar is being edited
         PUBLISHED,  // Calendar is immutable and in effect
         ARCHIVED    // Calendar is superseded
     }
-    
+
     @PrePersist
     protected void onCreate() {
         if (id == null) {
@@ -94,19 +94,19 @@ public class HolidayCalendar {
             status = CalendarStatus.DRAFT;
         }
     }
-    
+
     @PreUpdate
     protected void onUpdate() {
         updatedAt = OffsetDateTime.now();
     }
-    
+
     /**
      * Check if calendar is in an editable state
      */
     public boolean isEditable() {
         return status == CalendarStatus.DRAFT;
     }
-    
+
     /**
      * Check if calendar is active (published and within effective date range)
      */

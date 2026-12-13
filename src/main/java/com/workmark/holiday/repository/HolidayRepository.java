@@ -15,12 +15,12 @@ import java.util.UUID;
  */
 @Repository
 public interface HolidayRepository extends JpaRepository<Holiday, UUID> {
-    
+
     /**
      * Find all holidays for a calendar
      */
     List<Holiday> findByCalendarIdOrderByHolidayDateAsc(UUID calendarId);
-    
+
     /**
      * Find holidays in a date range for a calendar
      */
@@ -28,17 +28,17 @@ public interface HolidayRepository extends JpaRepository<Holiday, UUID> {
            "AND h.holidayDate BETWEEN :startDate AND :endDate " +
            "ORDER BY h.holidayDate ASC")
     List<Holiday> findHolidaysInRange(UUID calendarId, LocalDate startDate, LocalDate endDate);
-    
+
     /**
      * Check if holiday exists on specific date in calendar
      */
     boolean existsByCalendarIdAndHolidayDate(UUID calendarId, LocalDate holidayDate);
-    
+
     /**
      * Find holiday by calendar and date
      */
     Optional<Holiday> findByCalendarIdAndHolidayDate(UUID calendarId, LocalDate holidayDate);
-    
+
     /**
      * Count holidays in calendar
      */

@@ -13,12 +13,12 @@ import java.util.UUID;
  */
 @Repository
 public interface WeeklyOffConfigRepository extends JpaRepository<WeeklyOffConfig, UUID> {
-    
+
     /**
      * Find all weekly off configurations for a calendar
      */
     List<WeeklyOffConfig> findByCalendarId(UUID calendarId);
-    
+
     /**
      * Check if a specific day of week is a weekly off for calendar
      */

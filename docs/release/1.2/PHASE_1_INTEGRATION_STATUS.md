@@ -1,7 +1,7 @@
 # PHASE 1: Integration Status Report
 **WorkMark Release 1.2 - Holiday Calendar Management**
 
-**Audit Date:** 2026-12-13  
+**Audit Date:** 2026-12-13
 **Status:** 🟡 PARTIAL INTEGRATION - Leave module integration deferred to Phase 2
 
 ---
@@ -15,7 +15,7 @@
 ## Existing Module Integration
 
 ### Leave Module (Release 1.0)
-**Current State:** Holidays not recognized in leave calculations  
+**Current State:** Holidays not recognized in leave calculations
 **Integration Point:** `com.workmark.leave.service.LeaveRequestService`
 
 **What Works:**
@@ -139,17 +139,17 @@ HolidayCalendarService holidayService; // Inject
 public LeaveRequestDTO createLeaveRequest(LeaveRequestDTO dto) {
     // Calculate leave days (excluding holidays)
     int workingDays = calculateWorkingDaysInRange(dto.getFromDate(), dto.getToDate());
-    
+
     // Get employee's calendar
     HolidayCalendarDTO employeeCalendar = holidayService
         .resolveCalendarForEmployee(companyId, employeeId, dto.getFromDate());
-    
+
     // Exclude holidays from calculation
-    int holidaysInRange = countHolidaysInRange(employeeCalendar.getId(), 
+    int holidaysInRange = countHolidaysInRange(employeeCalendar.getId(),
         dto.getFromDate(), dto.getToDate());
-    
+
     int leaveDaysToDeduct = workingDays - holidaysInRange;
-    
+
     // ... rest of logic
 }
 ```

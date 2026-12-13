@@ -1,7 +1,7 @@
 # PHASE 1: Security Review Report
 **WorkMark Release 1.2 - Holiday Calendar Management**
 
-**Audit Date:** 2026-12-13  
+**Audit Date:** 2026-12-13
 **Status:** 🟡 CONDITIONAL - Security hardening required
 
 ---
@@ -26,7 +26,7 @@
 
 **Authorization Check:** ✅ VERIFIED
 - **Service Layer:** `calendarService.getCalendar()` validates `calendar.getCompanyId().equals(companyId)`
-- **Data Flow:** 
+- **Data Flow:**
   1. Controller receives companyId path variable
   2. Service queries calendar by ID
   3. Service throws SecurityException if company_id mismatch
@@ -38,7 +38,7 @@
 - ⚠️ **Missing annotation:** No @PreAuthorize("hasRole('HR')"  to restrict to HR/Admin roles
 - ⚠️ **No request validation:** No @Valid on DTO to validate input
 
-**Risk:** MEDIUM - Service enforces data access but no role-based authorization  
+**Risk:** MEDIUM - Service enforces data access but no role-based authorization
 **Recommendation:** Add @PreAuthorize annotations (requires Spring Security config review)
 
 ```java
@@ -191,8 +191,8 @@ public ResponseEntity<HolidayCalendarDTO> createCalendar(...) { ... }
 public ResponseEntity<HolidayCalendarDTO> publishCalendar(...) { ... }
 ```
 
-**Effort:** 2-3 hours (add @PreAuthorize to 8 endpoints, verify Spring Security context)  
-**Priority:** HIGH  
+**Effort:** 2-3 hours (add @PreAuthorize to 8 endpoints, verify Spring Security context)
+**Priority:** HIGH
 **Timeline:** Before UAT
 
 ---
@@ -219,16 +219,16 @@ public CalendarAssignmentDTO assignCalendarToEmployee(..., UUID employeeId, ...)
     // Verify employee exists and belongs to company
     Employee employee = employeeRepository.findById(employeeId)
         .orElseThrow(() -> new EmployeeNotFoundException("Employee not found"));
-    
+
     if (!employee.getCompanyId().equals(companyId)) {
         throw new SecurityException("Employee does not belong to this company");
     }
-    
+
     // ... rest of logic
 }
 ```
 
-**Effort:** 1 hour  
+**Effort:** 1 hour
 **Priority:** HIGH
 
 ---
@@ -248,10 +248,10 @@ void testCrossTenantAccessBlocked() {
     // Create calendar for Company A
     UUID companyA = UUID.randomUUID();
     HolidayCalendar calendarA = createCalendarForCompany(companyA, "2026");
-    
+
     // Authenticate as user from Company B
     setAuthenticationForCompany(companyB);
-    
+
     // Attempt to access Company A calendar
     assertThrows(SecurityException.class, () ->
         calendarService.getCalendar(calendarA.getId(), companyB)
@@ -262,16 +262,16 @@ void testCrossTenantAccessBlocked() {
 void testNonHrRoleCannotPublish() {
     // Employee role
     setAuthenticationWithRole("EMPLOYEE");
-    
+
     HolidayCalendar calendar = createCalendar(companyId);
-    
+
     assertThrows(AccessDeniedException.class, () ->
         calendarService.publishCalendar(calendar.getId(), companyId, userId)
     );
 }
 ```
 
-**Effort:** 4-6 hours (8-10 tests, security mocking setup)  
+**Effort:** 4-6 hours (8-10 tests, security mocking setup)
 **Priority:** MEDIUM
 
 ---
@@ -325,15 +325,15 @@ public class HolidayCalendarDTO {
     @NotNull(message = "Calendar name is required")
     @Size(min=1, max=200)
     private String calendarName;
-    
+
     @NotNull
     @Min(2026)  // Reasonable year constraint
     @Max(2200)
     private Integer year;
-    
+
     @NotNull
     private LocalDate effectiveFrom;
-    
+
     // ... other fields
 }
 ```
@@ -355,8 +355,8 @@ public class HolidayCalendarDTO {
 
 ## Cross-Site Request Forgery (CSRF)
 
-✅ **Framework Protection:** Spring Security provides CSRF protection by default  
-✅ **API Context:** REST API endpoints authenticated via JWT (not cookies), inherently CSRF-resistant  
+✅ **Framework Protection:** Spring Security provides CSRF protection by default
+✅ **API Context:** REST API endpoints authenticated via JWT (not cookies), inherently CSRF-resistant
 ✅ **Stateless:** No session cookies; JWT tokens in Authorization header
 
 **Verdict:** ✅ **SAFE**

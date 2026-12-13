@@ -24,36 +24,36 @@ import java.util.UUID;
 @AllArgsConstructor
 @Builder
 public class Holiday {
-    
+
     @Id
     @Column(columnDefinition = "UUID")
     private UUID id;
-    
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "calendar_id", nullable = false)
     private HolidayCalendar calendar;
-    
+
     @Column(nullable = false)
     private LocalDate holidayDate;
-    
+
     @Column(nullable = false, length = 200)
     private String holidayName;
-    
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private HolidayType holidayType;
-    
+
     @Column(length = 500)
     private String description;
-    
+
     @Column(nullable = false)
     private OffsetDateTime createdAt;
-    
+
     public enum HolidayType {
         MANDATORY,  // Always reduces leave balance
         OPTIONAL    // Treated as working day unless explicitly selected
     }
-    
+
     @PrePersist
     protected void onCreate() {
         if (id == null) {

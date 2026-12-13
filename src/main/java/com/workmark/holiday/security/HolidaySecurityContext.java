@@ -14,7 +14,7 @@ import java.util.UUID;
 @Component
 @Slf4j
 public class HolidaySecurityContext {
-    
+
     /**
      * Get current authenticated user ID from Spring Security context
      * Requires authenticated user with proper principal
@@ -24,12 +24,12 @@ public class HolidaySecurityContext {
     public UUID getCurrentUserId() {
         try {
             Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-            
+
             if (auth == null || !auth.isAuthenticated()) {
                 log.warn("No authenticated user found in security context");
                 throw new SecurityException("User must be authenticated to access this resource");
             }
-            
+
             Object principal = auth.getPrincipal();
             if (principal instanceof UserPrincipal) {
                 UUID userId = ((UserPrincipal) principal).getUserId();
@@ -37,14 +37,14 @@ public class HolidaySecurityContext {
                     return userId;
                 }
             }
-            
+
             // If we reach here, authentication exists but principal is not properly configured
             log.error("Authenticated user does not have UserPrincipal with userId. " +
                      "Principal type: {}, Principal: {}",
                      principal != null ? principal.getClass().getName() : "null",
                      principal);
             throw new SecurityException("User authentication does not contain required identity information");
-            
+
         } catch (SecurityException se) {
             throw se;
         } catch (Exception e) {
@@ -52,7 +52,7 @@ public class HolidaySecurityContext {
             throw new SecurityException("Failed to extract user identity from security context", e);
         }
     }
-    
+
     /**
      * Check if current user has HR or COMPANY_ADMIN role
      */
@@ -62,7 +62,7 @@ public class HolidaySecurityContext {
             if (auth == null || !auth.isAuthenticated()) {
                 return false;
             }
-            
+
             return auth.getAuthorities().stream()
                 .anyMatch(a -> a.getAuthority().equals("ROLE_HR") || a.getAuthority().equals("ROLE_COMPANY_ADMIN"));
         } catch (Exception e) {
@@ -70,7 +70,7 @@ public class HolidaySecurityContext {
             return false;
         }
     }
-    
+
     /**
      * Check if current user has role
      */
@@ -80,7 +80,7 @@ public class HolidaySecurityContext {
             if (auth == null || !auth.isAuthenticated()) {
                 return false;
             }
-            
+
             return auth.getAuthorities().stream()
                 .anyMatch(a -> a.getAuthority().equals(role));
         } catch (Exception e) {
@@ -88,7 +88,7 @@ public class HolidaySecurityContext {
             return false;
         }
     }
-    
+
     /**
      * Interface for UserPrincipal - implement this in your user authentication object
      */

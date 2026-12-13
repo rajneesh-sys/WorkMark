@@ -15,12 +15,12 @@ import java.util.UUID;
  */
 @Repository
 public interface CalendarAssignmentRepository extends JpaRepository<CalendarAssignment, UUID> {
-    
+
     /**
      * Find assignments for a calendar
      */
     List<CalendarAssignment> findByCalendarId(UUID calendarId);
-    
+
     /**
      * Find assignments for a specific employee on a date (considering effective periods and precedence)
      * Returns assignments ordered by precedence (EMPLOYEE > DEPARTMENT > LOCATION > COMPANY)
@@ -45,7 +45,7 @@ public interface CalendarAssignmentRepository extends JpaRepository<CalendarAssi
            "AND ca.assignmentLevel IN ('EMPLOYEE', 'DEPARTMENT', 'LOCATION', 'COMPANY') " +
            "ORDER BY ca.assignmentLevel ASC")
     List<CalendarAssignment> findEffectiveAssignmentsForDate(UUID companyId, LocalDate date);
-    
+
     /**
      * Find employee-level assignment for a specific employee on a date
      */
@@ -54,33 +54,33 @@ public interface CalendarAssignmentRepository extends JpaRepository<CalendarAssi
            "AND (ca.effectiveTo IS NULL OR ca.effectiveTo >= :date) " +
            "AND ca.assignmentLevel = 'EMPLOYEE'")
     Optional<CalendarAssignment> findEmployeeLevelAssignment(UUID employeeId, LocalDate date);
-    
+
     /**
      * Find all assignments for an employee (across all effective periods)
      */
     List<CalendarAssignment> findByEmployeeIdOrderByEffectiveFromDesc(UUID employeeId);
-    
+
     /**
      * Find assignments for a department
      */
     List<CalendarAssignment> findByDepartmentIdAndAssignmentLevel(
-        UUID departmentId, 
+        UUID departmentId,
         CalendarAssignment.AssignmentLevel level
     );
-    
+
     /**
      * Find assignments for a location
      */
     List<CalendarAssignment> findByLocationIdAndAssignmentLevel(
-        UUID locationId, 
+        UUID locationId,
         CalendarAssignment.AssignmentLevel level
     );
-    
+
     /**
      * Find company-level assignment for a company
      */
     Optional<CalendarAssignment> findByCompanyIdAndAssignmentLevel(
-        UUID companyId, 
+        UUID companyId,
         CalendarAssignment.AssignmentLevel level
     );
 }

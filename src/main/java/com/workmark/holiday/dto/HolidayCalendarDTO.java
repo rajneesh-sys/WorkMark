@@ -21,30 +21,30 @@ import java.util.*;
 public class HolidayCalendarDTO {
     private UUID id;
     private UUID companyId;
-    
+
     @NotBlank(message = "Calendar name is required")
     @Size(min = 1, max = 200, message = "Calendar name must be between 1 and 200 characters")
     private String calendarName;
-    
+
     @NotNull(message = "Year is required")
     @Min(value = 1900, message = "Year must be at least 1900")
     @Max(value = 2099, message = "Year must be at most 2099")
     private Integer year;
-    
+
     private String status;  // DRAFT, PUBLISHED, ARCHIVED
-    
+
     @NotNull(message = "Effective from date is required")
     @JsonFormat(pattern = "yyyy-MM-dd")
     private LocalDate effectiveFrom;
-    
+
     @JsonFormat(pattern = "yyyy-MM-dd")
     private LocalDate effectiveTo;
-    
+
     private UUID createdBy;
     private UUID updatedBy;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
-    
+
     // Nested collections
     private Set<HolidayDTO> holidays;
     private Set<WeeklyOffConfigDTO> weeklyOffConfigs;

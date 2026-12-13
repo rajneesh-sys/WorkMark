@@ -30,60 +30,60 @@ import java.util.UUID;
 @AllArgsConstructor
 @Builder
 public class CalendarAssignment {
-    
+
     @Id
     @Column(columnDefinition = "UUID")
     private UUID id;
-    
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "calendar_id", nullable = false)
     private HolidayCalendar calendar;
-    
+
     @Column(columnDefinition = "UUID")
     private UUID employeeId;  // Not null only if assignment_level = EMPLOYEE
-    
+
     @Column(columnDefinition = "UUID")
     private UUID departmentId;  // Not null only if assignment_level = DEPARTMENT
-    
+
     @Column(columnDefinition = "UUID")
     private UUID locationId;  // Not null only if assignment_level = LOCATION
-    
+
     @Column(nullable = false, columnDefinition = "UUID")
     private UUID companyId;
-    
+
     @Column(nullable = false)
     private LocalDate effectiveFrom;
-    
+
     @Column
     private LocalDate effectiveTo;
-    
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private AssignmentLevel assignmentLevel;
-    
+
     @Column(nullable = false, columnDefinition = "UUID")
     private UUID assignedBy;
-    
+
     @Column(nullable = false)
     private OffsetDateTime createdAt;
-    
+
     public enum AssignmentLevel {
         EMPLOYEE(1),      // Highest precedence
         DEPARTMENT(2),
         LOCATION(3),
         COMPANY(4);       // Lowest precedence
-        
+
         private final int precedence;
-        
+
         AssignmentLevel(int precedence) {
             this.precedence = precedence;
         }
-        
+
         public int getPrecedence() {
             return precedence;
         }
     }
-    
+
     @PrePersist
     protected void onCreate() {
         if (id == null) {
@@ -93,7 +93,7 @@ public class CalendarAssignment {
             createdAt = OffsetDateTime.now();
         }
     }
-    
+
     /**
      * Check if this assignment is effective on a specific date
      */
