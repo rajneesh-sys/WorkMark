@@ -75,18 +75,18 @@ public class HolidayCalendarRepositoryIntegrationTest {
         companyId = UUID.randomUUID();
         userId = UUID.randomUUID();
 
-        // Create company record first (required by foreign key)
+        // Clean up ALL test data first (before creating new companyId-specific resources)
+        jdbc.update("DELETE FROM calendar_assignments");
+        jdbc.update("DELETE FROM weekly_off_configs");
+        jdbc.update("DELETE FROM holidays");
+        jdbc.update("DELETE FROM holiday_calendars");
+        // Delete all companies created by tests (not just the current one)
+        jdbc.update("DELETE FROM companies WHERE company_name LIKE 'Test Company%'");
+        
+        // Create company record for this test (required by foreign key)
         jdbc.update("INSERT INTO companies (id, company_name, email, status, created_at, updated_at) " +
             "VALUES (?, ?, ?, 'ACTIVE', NOW(), NOW())",
-            companyId, "Test Company", "test@example.com");
-
-        // Clean up between tests
-        jdbc.update("DELETE FROM calendar_assignments WHERE company_id = ?", companyId);
-        jdbc.update("DELETE FROM weekly_off_configs WHERE calendar_id IN " +
-            "(SELECT id FROM holiday_calendars WHERE company_id = ?)", companyId);
-        jdbc.update("DELETE FROM holidays WHERE calendar_id IN " +
-            "(SELECT id FROM holiday_calendars WHERE company_id = ?)", companyId);
-        jdbc.update("DELETE FROM holiday_calendars WHERE company_id = ?", companyId);
+            companyId, "Test Company " + System.nanoTime(), companyId + "@example.com");
     }
 
     /**
@@ -270,7 +270,12 @@ public class HolidayCalendarRepositoryIntegrationTest {
         List<CalendarAssignment> assignments = assignmentRepository
             .findEffectiveAssignmentsForDate(companyId, LocalDate.of(2026, 6, 15));
 
-        assertEquals(2, assignments.size());
+        System.out.println("DEBUG: Found " + assignments.size() + " assignments");
+        for (CalendarAssignment a : assignments) {
+            System.out.println("  - " + a.getAssignmentLevel() + ": employeeId=" + a.getEmployeeId() + ", departmentId=" + a.getDepartmentId());
+        }
+        
+        assertEquals(2, assignments.size(), "Should find exactly 2 assignments");
 
         // First assignment should be EMPLOYEE (lowest precedence value = highest priority)
         assertEquals(CalendarAssignment.AssignmentLevel.EMPLOYEE, assignments.get(0).getAssignmentLevel());
