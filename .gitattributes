@@ -1,0 +1,35 @@
+# Automatically normalize line endings for all text files
+* text=auto
+
+# Unix shell scripts and SQL files must always use LF
+*.sh text eol=lf
+*.sql text eol=lf
+*.bash text eol=lf
+
+# JSON, YAML, properties must use LF
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.properties text eol=lf
+
+# Gradle and build files
+*.gradle text eol=lf
+*.kts text eol=lf
+
+# Docker files
+Dockerfile text eol=lf
+docker-compose* text eol=lf
+
+# Windows batch files should use CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary files - never convert
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.zip binary
+*.jar binary
+*.class binary
