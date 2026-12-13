@@ -18,10 +18,13 @@ CREATE TABLE holiday_calendars (
     updated_by UUID NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT uq_calendar_company_year_status UNIQUE (company_id, year, status)
-        WHERE status = 'PUBLISHED',
     CONSTRAINT chk_effective_dates CHECK (effective_from <= effective_to OR effective_to IS NULL)
 );
+
+-- Create partial UNIQUE index: only one PUBLISHED calendar per company per year
+CREATE UNIQUE INDEX idx_uq_calendar_company_year_published
+ON holiday_calendars (company_id, year)
+WHERE status = 'PUBLISHED';
 
 CREATE INDEX idx_holiday_calendars_company ON holiday_calendars(company_id);
 CREATE INDEX idx_holiday_calendars_year ON holiday_calendars(year);
@@ -56,8 +59,16 @@ CREATE TABLE weekly_off_configs (
         CHECK (day_of_week BETWEEN 1 AND 7),
     effective_from DATE,
     effective_to DATE,
-    CONSTRAINT uq_weekly_off_period UNIQUE (calendar_id, day_of_week,
-        COALESCE(effective_from, '1900-01-01'::DATE), COALESCE(effective_to, '2999-12-31'::DATE))
+    CONSTRAINT chk_effective_dates CHECK (effective_from <= effective_to OR effective_to IS NULL)
+);
+
+-- Create unique index with COALESCE expressions to handle NULL effective dates
+CREATE UNIQUE INDEX idx_uq_weekly_off_period
+ON weekly_off_configs (
+    calendar_id,
+    day_of_week,
+    COALESCE(effective_from, '1900-01-01'::DATE),
+    COALESCE(effective_to, '2999-12-31'::DATE)
 );
 
 CREATE INDEX idx_weekly_off_calendar ON weekly_off_configs(calendar_id);
@@ -98,13 +109,24 @@ CREATE INDEX idx_calendar_assignments_level ON calendar_assignments(assignment_l
 -- ============================================================================
 -- Holiday Calendar Audit Trigger
 -- Prevents modifications to PUBLISHED calendars after publication
+-- Allows lifecycle transitions: DRAFT → PUBLISHED → ARCHIVED
 -- ============================================================================
 CREATE OR REPLACE FUNCTION enforce_published_calendar_immutability()
 RETURNS TRIGGER AS $$
 BEGIN
-    -- Check if old row was PUBLISHED; if so, prevent modification
+    -- Allow DRAFT → PUBLISHED transition
+    IF OLD.status = 'DRAFT' AND NEW.status = 'PUBLISHED' THEN
+        RETURN NEW;
+    END IF;
+
+    -- Allow PUBLISHED → ARCHIVED transition (documented lifecycle requirement)
+    IF OLD.status = 'PUBLISHED' AND NEW.status = 'ARCHIVED' THEN
+        RETURN NEW;
+    END IF;
+
+    -- Prevent any other modifications to PUBLISHED calendars
     IF OLD.status = 'PUBLISHED' AND (OLD.* != NEW.*) THEN
-        RAISE EXCEPTION 'Cannot modify PUBLISHED holiday calendar %. Create a new calendar version.', OLD.id
+        RAISE EXCEPTION 'Cannot modify PUBLISHED holiday calendar %. Only ARCHIVED transition is allowed.', OLD.id
             USING ERRCODE = '23505';
     END IF;
     RETURN NEW;
