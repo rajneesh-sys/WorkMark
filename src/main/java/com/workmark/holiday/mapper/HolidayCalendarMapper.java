@@ -11,12 +11,12 @@ import java.time.DayOfWeek;
  */
 @Component
 public class HolidayCalendarMapper {
-    
+
     public HolidayCalendarDTO toDTO(HolidayCalendar entity) {
         if (entity == null) {
             return null;
         }
-        
+
         return HolidayCalendarDTO.builder()
             .id(entity.getId())
             .companyId(entity.getCompanyId())
@@ -31,12 +31,12 @@ public class HolidayCalendarMapper {
             .updatedAt(entity.getUpdatedAt())
             .build();
     }
-    
+
     public HolidayDTO toDTO(Holiday entity) {
         if (entity == null) {
             return null;
         }
-        
+
         return HolidayDTO.builder()
             .id(entity.getId())
             .calendarId(entity.getCalendar() != null ? entity.getCalendar().getId() : null)
@@ -47,19 +47,19 @@ public class HolidayCalendarMapper {
             .createdAt(entity.getCreatedAt())
             .build();
     }
-    
+
     public WeeklyOffConfigDTO toDTO(WeeklyOffConfig entity) {
         if (entity == null) {
             return null;
         }
-        
+
         String dayName = null;
         try {
             dayName = DayOfWeek.of(entity.getDayOfWeek()).name();
         } catch (Exception e) {
             dayName = "UNKNOWN";
         }
-        
+
         return WeeklyOffConfigDTO.builder()
             .id(entity.getId())
             .calendarId(entity.getCalendar() != null ? entity.getCalendar().getId() : null)
@@ -69,12 +69,12 @@ public class HolidayCalendarMapper {
             .effectiveTo(entity.getEffectiveTo())
             .build();
     }
-    
+
     public CalendarAssignmentDTO toDTO(CalendarAssignment entity) {
         if (entity == null) {
             return null;
         }
-        
+
         return CalendarAssignmentDTO.builder()
             .id(entity.getId())
             .calendarId(entity.getCalendar() != null ? entity.getCalendar().getId() : null)

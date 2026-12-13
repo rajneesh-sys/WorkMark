@@ -24,31 +24,31 @@ import java.util.UUID;
 @AllArgsConstructor
 @Builder
 public class WeeklyOffConfig {
-    
+
     @Id
     @Column(columnDefinition = "UUID")
     private UUID id;
-    
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "calendar_id", nullable = false)
     private HolidayCalendar calendar;
-    
+
     @Column(nullable = false)
     private Integer dayOfWeek;  // 1=Monday, 2=Tuesday, ..., 7=Sunday (ISO standard)
-    
+
     @Column
     private LocalDate effectiveFrom;
-    
+
     @Column
     private LocalDate effectiveTo;
-    
+
     @PrePersist
     protected void onCreate() {
         if (id == null) {
             id = UUID.randomUUID();
         }
     }
-    
+
     /**
      * Check if this configuration is effective on a specific date
      */

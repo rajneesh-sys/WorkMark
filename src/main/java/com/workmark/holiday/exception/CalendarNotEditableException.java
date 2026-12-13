@@ -7,7 +7,7 @@ public class CalendarNotEditableException extends RuntimeException {
     public CalendarNotEditableException(String message) {
         super(message);
     }
-    
+
     public CalendarNotEditableException(String message, Throwable cause) {
         super(message, cause);
     }
