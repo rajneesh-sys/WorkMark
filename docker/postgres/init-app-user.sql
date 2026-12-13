@@ -1,4 +1,4 @@
-\getenv app_user POSTGRES_APP_USER
+﻿\getenv app_user POSTGRES_APP_USER
 \getenv app_password POSTGRES_APP_PASSWORD
 \getenv app_database POSTGRES_DB
 
