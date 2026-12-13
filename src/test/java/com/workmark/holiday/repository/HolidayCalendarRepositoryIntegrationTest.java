@@ -74,12 +74,12 @@ public class HolidayCalendarRepositoryIntegrationTest {
     void setUp() {
         companyId = UUID.randomUUID();
         userId = UUID.randomUUID();
-        
+
         // Create company record first (required by foreign key)
         jdbc.update("INSERT INTO companies (id, company_name, email, status, created_at, updated_at) " +
             "VALUES (?, ?, ?, 'ACTIVE', NOW(), NOW())",
             companyId, "Test Company", "test@example.com");
-        
+
         // Clean up between tests
         jdbc.update("DELETE FROM calendar_assignments WHERE company_id = ?", companyId);
         jdbc.update("DELETE FROM weekly_off_configs WHERE calendar_id IN " +
