@@ -75,18 +75,22 @@ public class HolidayCalendarRepositoryIntegrationTest {
         companyId = UUID.randomUUID();
         userId = UUID.randomUUID();
 
-        // Clean up ALL test data first (before creating new companyId-specific resources)
-        jdbc.update("DELETE FROM calendar_assignments");
-        jdbc.update("DELETE FROM weekly_off_configs");
-        jdbc.update("DELETE FROM holidays");
-        jdbc.update("DELETE FROM holiday_calendars");
-        // Delete all companies created by tests (not just the current one)
-        jdbc.update("DELETE FROM companies WHERE company_name LIKE 'Test Company%'");
-
         // Create company record for this test (required by foreign key)
         jdbc.update("INSERT INTO companies (id, company_name, email, status, created_at, updated_at) " +
             "VALUES (?, ?, ?, 'ACTIVE', NOW(), NOW())",
-            companyId, "Test Company " + System.nanoTime(), companyId + "@example.com");
+            companyId, "Test Company " + companyId, companyId + "@example.com");
+    }
+
+    @AfterEach
+    void tearDown() {
+        // Clean up all test data for THIS company only
+        jdbc.update("DELETE FROM calendar_assignments WHERE company_id = ?", companyId);
+        jdbc.update("DELETE FROM weekly_off_configs WHERE calendar_id IN " +
+            "(SELECT id FROM holiday_calendars WHERE company_id = ?)", companyId);
+        jdbc.update("DELETE FROM holidays WHERE calendar_id IN " +
+            "(SELECT id FROM holiday_calendars WHERE company_id = ?)", companyId);
+        jdbc.update("DELETE FROM holiday_calendars WHERE company_id = ?", companyId);
+        jdbc.update("DELETE FROM companies WHERE id = ?", companyId);
     }
 
     /**
