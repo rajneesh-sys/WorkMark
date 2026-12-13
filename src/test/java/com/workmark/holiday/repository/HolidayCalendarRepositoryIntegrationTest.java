@@ -4,9 +4,14 @@ import com.workmark.holiday.entity.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
-import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -16,14 +21,36 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Integration tests for Holiday Calendar repositories
- * Tests database constraints and query behavior
+ * Tests database constraints and query behavior with PostgreSQL and Flyway migrations
  */
-@DataJpaTest
-@ActiveProfiles("test")
+@SpringBootTest(properties = {
+    "app.jwt.secret=holiday-repository-test-secret-32-character-minimum-length",
+    "app.auth.outbox.encryption-key=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+    "app.cors.allowed-origins=https://frontend.example.test",
+    "app.frontend.base-url=https://frontend.example.test",
+    "app.mail.from=test@example.test",
+    "spring.mail.host=mail.example.test",
+    "spring.mail.port=587",
+    "spring.mail.username=test@example.test",
+    "spring.mail.password=test-password",
+    "spring.datasource.hikari.data-source-properties.sslmode=disable",
+    "spring.flyway.enabled=true",
+    "spring.flyway.locations=classpath:db/migration"
+})
+@Testcontainers
+@ActiveProfiles("prod")
 public class HolidayCalendarRepositoryIntegrationTest {
 
-    @Autowired
-    private TestEntityManager entityManager;
+    @Container
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine")
+        .withInitScript("postgres-test-init.sql");
+
+    @DynamicPropertySource
+    static void databaseProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+    }
 
     @Autowired
     private HolidayCalendarRepository calendarRepository;
@@ -37,6 +64,9 @@ public class HolidayCalendarRepositoryIntegrationTest {
     @Autowired
     private CalendarAssignmentRepository assignmentRepository;
 
+    @Autowired
+    private JdbcTemplate jdbc;
+
     private UUID companyId;
     private UUID userId;
 
@@ -44,6 +74,19 @@ public class HolidayCalendarRepositoryIntegrationTest {
     void setUp() {
         companyId = UUID.randomUUID();
         userId = UUID.randomUUID();
+        
+        // Create company record first (required by foreign key)
+        jdbc.update("INSERT INTO companies (id, company_name, email, status, created_at, updated_at) " +
+            "VALUES (?, ?, ?, 'ACTIVE', NOW(), NOW())",
+            companyId, "Test Company", "test@example.com");
+        
+        // Clean up between tests
+        jdbc.update("DELETE FROM calendar_assignments WHERE company_id = ?", companyId);
+        jdbc.update("DELETE FROM weekly_off_configs WHERE calendar_id IN " +
+            "(SELECT id FROM holiday_calendars WHERE company_id = ?)", companyId);
+        jdbc.update("DELETE FROM holidays WHERE calendar_id IN " +
+            "(SELECT id FROM holiday_calendars WHERE company_id = ?)", companyId);
+        jdbc.update("DELETE FROM holiday_calendars WHERE company_id = ?", companyId);
     }
 
     /**
@@ -66,7 +109,6 @@ public class HolidayCalendarRepositoryIntegrationTest {
             .build();
 
         calendarRepository.saveAndFlush(calendar);
-        entityManager.clear();
 
         HolidayCalendar retrieved = calendarRepository.findById(calendar.getId()).orElseThrow();
 
@@ -108,7 +150,6 @@ public class HolidayCalendarRepositoryIntegrationTest {
         // Attempting to save another published calendar for same year should fail
         assertThrows(Exception.class, () -> {
             calendarRepository.saveAndFlush(calendar2);
-            entityManager.flush();
         });
     }
 
@@ -116,7 +157,7 @@ public class HolidayCalendarRepositoryIntegrationTest {
      * Test: Add holidays to calendar
      */
     @Test
-    void testAddHolidayToCaendar() {
+    void testAddHolidayToCalendar() {
         HolidayCalendar calendar = createAndPersistCalendar(2026);
 
         Holiday holiday = Holiday.builder()
@@ -129,7 +170,6 @@ public class HolidayCalendarRepositoryIntegrationTest {
             .build();
 
         holidayRepository.saveAndFlush(holiday);
-        entityManager.clear();
 
         List<Holiday> holidays = holidayRepository.findByCalendarIdOrderByHolidayDateAsc(calendar.getId());
 
@@ -166,7 +206,6 @@ public class HolidayCalendarRepositoryIntegrationTest {
 
         assertThrows(Exception.class, () -> {
             holidayRepository.saveAndFlush(holiday2);
-            entityManager.flush();
         });
     }
 
@@ -184,7 +223,6 @@ public class HolidayCalendarRepositoryIntegrationTest {
             .build();
 
         weeklyOffConfigRepository.saveAndFlush(config);
-        entityManager.clear();
 
         boolean exists = weeklyOffConfigRepository.existsByCalendarIdAndDayOfWeek(calendar.getId(), 6);
 
@@ -227,7 +265,6 @@ public class HolidayCalendarRepositoryIntegrationTest {
 
         assignmentRepository.saveAndFlush(employeeAssignment);
         assignmentRepository.saveAndFlush(departmentAssignment);
-        entityManager.clear();
 
         // Query assignments for the company on a date
         List<CalendarAssignment> assignments = assignmentRepository
@@ -260,7 +297,6 @@ public class HolidayCalendarRepositoryIntegrationTest {
             .build();
 
         assignmentRepository.saveAndFlush(assignment);
-        entityManager.clear();
 
         Optional<CalendarAssignment> found = assignmentRepository
             .findEmployeeLevelAssignment(employeeId, LocalDate.of(2026, 6, 15));
@@ -290,7 +326,6 @@ public class HolidayCalendarRepositoryIntegrationTest {
             .build();
 
         assignmentRepository.saveAndFlush(assignment);
-        entityManager.clear();
 
         // Should find assignment on effective date
         Optional<CalendarAssignment> onDate = assignmentRepository

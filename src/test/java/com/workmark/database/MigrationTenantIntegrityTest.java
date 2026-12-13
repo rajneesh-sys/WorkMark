@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MigrationTenantIntegrityTest {
     @Container
     static final PostgreSQLContainer<?> POSTGRES =
-            new PostgreSQLContainer<>("postgres:15-alpine").withInitScript("postgres-test-init.sql");
+            new PostgreSQLContainer<>("postgres:17-alpine").withInitScript("postgres-test-init.sql");
 
     @Test
     void freshDatabaseMigratesToCurrentVersion() {
@@ -60,7 +60,7 @@ class MigrationTenantIntegrityTest {
                 .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
                 .schemas(schema).load();
         upgraded.migrate();
-        assertEquals(MigrationVersion.fromVersion("18"), upgraded.info().current().getVersion());
+        assertEquals(MigrationVersion.fromVersion("19"), upgraded.info().current().getVersion());
         UUID event = UUID.randomUUID();
         jdbc.update("""
                 insert into export_upgrade.report_export_audit_events(id, request_id, company_id, actor_id, actor_role,
