@@ -6,13 +6,14 @@ import com.workmark.holiday.dto.WeeklyOffConfigDTO;
 import com.workmark.holiday.dto.CalendarAssignmentDTO;
 import com.workmark.holiday.entity.*;
 import com.workmark.holiday.exception.CalendarNotEditableException;
-import com.workmark.holiday.exception.CalendarNotFoundException;
 import com.workmark.holiday.exception.InvalidHolidayException;
 import com.workmark.holiday.mapper.HolidayCalendarMapper;
 import com.workmark.holiday.repository.*;
 import com.workmark.employee.repository.EmployeeRepository;
+import com.workmark.common.exception.ApiException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -73,12 +74,7 @@ public class HolidayCalendarService {
      */
     @Transactional(readOnly = true)
     public HolidayCalendarDTO getCalendar(UUID calendarId, UUID companyId) {
-        HolidayCalendar calendar = calendarRepository.findById(calendarId)
-            .orElseThrow(() -> new CalendarNotFoundException("Calendar not found: " + calendarId));
-
-        if (!calendar.getCompanyId().equals(companyId)) {
-            throw new SecurityException("Unauthorized access to calendar");
-        }
+        HolidayCalendar calendar = findCalendar(calendarId, companyId);
 
         return mapper.toDTO(calendar);
     }
@@ -108,12 +104,7 @@ public class HolidayCalendarService {
      * Only one published calendar per company per year allowed
      */
     public HolidayCalendarDTO publishCalendar(UUID calendarId, UUID companyId, UUID publishedBy) {
-        HolidayCalendar calendar = calendarRepository.findById(calendarId)
-            .orElseThrow(() -> new CalendarNotFoundException("Calendar not found: " + calendarId));
-
-        if (!calendar.getCompanyId().equals(companyId)) {
-            throw new SecurityException("Unauthorized access to calendar");
-        }
+        HolidayCalendar calendar = findCalendar(calendarId, companyId);
 
         if (calendar.getStatus() != HolidayCalendar.CalendarStatus.DRAFT) {
             throw new CalendarNotEditableException(
@@ -140,12 +131,7 @@ public class HolidayCalendarService {
      * Archive calendar - transitions to ARCHIVED state
      */
     public HolidayCalendarDTO archiveCalendar(UUID calendarId, UUID companyId, UUID archivedBy) {
-        HolidayCalendar calendar = calendarRepository.findById(calendarId)
-            .orElseThrow(() -> new CalendarNotFoundException("Calendar not found: " + calendarId));
-
-        if (!calendar.getCompanyId().equals(companyId)) {
-            throw new SecurityException("Unauthorized access to calendar");
-        }
+        HolidayCalendar calendar = findCalendar(calendarId, companyId);
 
         calendar.setStatus(HolidayCalendar.CalendarStatus.ARCHIVED);
         calendar.setUpdatedBy(archivedBy);
@@ -161,12 +147,7 @@ public class HolidayCalendarService {
      * Add holiday to calendar (only allowed if calendar is DRAFT)
      */
     public HolidayDTO addHoliday(UUID calendarId, UUID companyId, HolidayDTO holidayDTO) {
-        HolidayCalendar calendar = calendarRepository.findById(calendarId)
-            .orElseThrow(() -> new CalendarNotFoundException("Calendar not found: " + calendarId));
-
-        if (!calendar.getCompanyId().equals(companyId)) {
-            throw new SecurityException("Unauthorized access to calendar");
-        }
+        HolidayCalendar calendar = findCalendar(calendarId, companyId);
 
         if (!calendar.isEditable()) {
             throw new CalendarNotEditableException(
@@ -202,12 +183,7 @@ public class HolidayCalendarService {
      */
     @Transactional(readOnly = true)
     public List<HolidayDTO> getHolidaysForCalendar(UUID calendarId, UUID companyId) {
-        HolidayCalendar calendar = calendarRepository.findById(calendarId)
-            .orElseThrow(() -> new CalendarNotFoundException("Calendar not found: " + calendarId));
-
-        if (!calendar.getCompanyId().equals(companyId)) {
-            throw new SecurityException("Unauthorized access to calendar");
-        }
+        findCalendar(calendarId, companyId);
 
         return holidayRepository.findByCalendarIdOrderByHolidayDateAsc(calendarId)
             .stream()
@@ -222,12 +198,7 @@ public class HolidayCalendarService {
     @Transactional(readOnly = true)
     public boolean isHoliday(UUID calendarId, UUID companyId, LocalDate date) {
         // Verify calendar ownership before checking holiday
-        HolidayCalendar calendar = calendarRepository.findById(calendarId)
-            .orElseThrow(() -> new CalendarNotFoundException("Calendar not found: " + calendarId));
-
-        if (!calendar.getCompanyId().equals(companyId)) {
-            throw new SecurityException("Unauthorized access to calendar");
-        }
+        findCalendar(calendarId, companyId);
 
         return holidayRepository.existsByCalendarIdAndHolidayDate(calendarId, date);
     }
@@ -239,12 +210,7 @@ public class HolidayCalendarService {
     @Transactional(readOnly = true)
     public boolean isWeeklyOff(UUID calendarId, UUID companyId, LocalDate date) {
         // Verify calendar ownership before checking weekly off
-        HolidayCalendar calendar = calendarRepository.findById(calendarId)
-            .orElseThrow(() -> new CalendarNotFoundException("Calendar not found: " + calendarId));
-
-        if (!calendar.getCompanyId().equals(companyId)) {
-            throw new SecurityException("Unauthorized access to calendar");
-        }
+        findCalendar(calendarId, companyId);
 
         List<WeeklyOffConfig> configs = weeklyOffConfigRepository.findByCalendarId(calendarId);
         int dayOfWeek = date.getDayOfWeek().getValue();
@@ -258,12 +224,7 @@ public class HolidayCalendarService {
      * Add weekly off configuration to calendar
      */
     public WeeklyOffConfigDTO addWeeklyOff(UUID calendarId, UUID companyId, WeeklyOffConfigDTO dto) {
-        HolidayCalendar calendar = calendarRepository.findById(calendarId)
-            .orElseThrow(() -> new CalendarNotFoundException("Calendar not found: " + calendarId));
-
-        if (!calendar.getCompanyId().equals(companyId)) {
-            throw new SecurityException("Unauthorized access to calendar");
-        }
+        HolidayCalendar calendar = findCalendar(calendarId, companyId);
 
         if (!calendar.isEditable()) {
             throw new CalendarNotEditableException(
@@ -294,13 +255,17 @@ public class HolidayCalendarService {
     public Optional<HolidayCalendarDTO> resolveCalendarForEmployee(
         UUID companyId, UUID employeeId, LocalDate date) {
 
+        if (employeeId == null || !employeeRepository.existsByIdAndCompanyId(employeeId, companyId)) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "Employee not found");
+        }
+
         // First attempt: Check for direct EMPLOYEE-level assignment
         Optional<CalendarAssignment> employeeAssignment = assignmentRepository
             .findEffectiveAssignmentForEmployee(companyId, employeeId, date);
 
         if (employeeAssignment.isPresent()) {
-            return calendarRepository.findById(employeeAssignment.get().getCalendar().getId())
-                .map(mapper::toDTO);
+            return Optional.of(mapper.toDTO(
+                findCalendar(employeeAssignment.get().getCalendar().getId(), companyId)));
         }
 
         // If no employee assignment, check department/location/company assignments
@@ -319,19 +284,12 @@ public class HolidayCalendarService {
         UUID calendarId, UUID companyId, UUID employeeId,
         CalendarAssignmentDTO dto, UUID assignedBy) {
 
-        HolidayCalendar calendar = calendarRepository.findById(calendarId)
-            .orElseThrow(() -> new CalendarNotFoundException("Calendar not found: " + calendarId));
-
-        if (!calendar.getCompanyId().equals(companyId)) {
-            throw new SecurityException("Unauthorized access to calendar");
-        }
+        HolidayCalendar calendar = findCalendar(calendarId, companyId);
 
         // Verify employee exists and belongs to this company (tenant isolation)
         boolean employeeExists = employeeRepository.existsByIdAndCompanyId(employeeId, companyId);
         if (!employeeExists) {
-            throw new SecurityException(
-                String.format("Employee %s not found in company %s or access denied", employeeId, companyId)
-            );
+            throw new ApiException(HttpStatus.NOT_FOUND, "Employee not found");
         }
 
         CalendarAssignment assignment = CalendarAssignment.builder()
@@ -358,13 +316,13 @@ public class HolidayCalendarService {
      */
     @Transactional(readOnly = true)
     public List<HolidayCalendarAuditLog> getAuditLog(UUID calendarId, UUID companyId) {
-        HolidayCalendar calendar = calendarRepository.findById(calendarId)
-            .orElseThrow(() -> new CalendarNotFoundException("Calendar not found: " + calendarId));
-
-        if (!calendar.getCompanyId().equals(companyId)) {
-            throw new SecurityException("Unauthorized access to calendar");
-        }
+        findCalendar(calendarId, companyId);
 
         return auditRepository.findByCalendarIdOrderByCreatedAtDesc(calendarId);
+    }
+
+    private HolidayCalendar findCalendar(UUID calendarId, UUID companyId) {
+        return calendarRepository.findByIdAndCompanyId(calendarId, companyId)
+            .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Calendar not found"));
     }
 }

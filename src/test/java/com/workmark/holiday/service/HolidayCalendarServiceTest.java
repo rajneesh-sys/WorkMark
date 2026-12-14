@@ -3,9 +3,11 @@ package com.workmark.holiday.service;
 import com.workmark.holiday.dto.HolidayCalendarDTO;
 import com.workmark.holiday.dto.HolidayDTO;
 import com.workmark.holiday.dto.WeeklyOffConfigDTO;
+import com.workmark.employee.repository.EmployeeRepository;
 import com.workmark.holiday.entity.*;
 import com.workmark.holiday.exception.CalendarNotEditableException;
-import com.workmark.holiday.exception.CalendarNotFoundException;
+import com.workmark.common.exception.ApiException;
+import org.springframework.http.HttpStatus;
 import com.workmark.holiday.exception.InvalidHolidayException;
 import com.workmark.holiday.mapper.HolidayCalendarMapper;
 import com.workmark.holiday.repository.*;
@@ -41,6 +43,9 @@ public class HolidayCalendarServiceTest {
 
     @Mock
     private CalendarAssignmentRepository assignmentRepository;
+
+    @Mock
+    private EmployeeRepository employeeRepository;
 
     @Mock
     private HolidayCalendarAuditLogRepository auditRepository;
@@ -147,7 +152,7 @@ public class HolidayCalendarServiceTest {
     void testPublishCalendarSuccess() {
         testCalendar.getHolidays().add(testHoliday);  // Add at least one holiday
 
-        when(calendarRepository.findById(testCalendar.getId())).thenReturn(Optional.of(testCalendar));
+        when(calendarRepository.findByIdAndCompanyId(testCalendar.getId(), companyId)).thenReturn(Optional.of(testCalendar));
         when(calendarRepository.save(any(HolidayCalendar.class))).thenReturn(testCalendar);
         when(mapper.toDTO(testCalendar)).thenReturn(HolidayCalendarDTO.builder().build());
 
@@ -164,7 +169,7 @@ public class HolidayCalendarServiceTest {
      */
     @Test
     void testPublishCalendarNoHolidays() {
-        when(calendarRepository.findById(testCalendar.getId())).thenReturn(Optional.of(testCalendar));
+        when(calendarRepository.findByIdAndCompanyId(testCalendar.getId(), companyId)).thenReturn(Optional.of(testCalendar));
 
         assertThrows(InvalidHolidayException.class, () ->
             service.publishCalendar(testCalendar.getId(), companyId, userId)
@@ -185,7 +190,7 @@ public class HolidayCalendarServiceTest {
             .description("National holiday")
             .build();
 
-        when(calendarRepository.findById(testCalendar.getId())).thenReturn(Optional.of(testCalendar));
+        when(calendarRepository.findByIdAndCompanyId(testCalendar.getId(), companyId)).thenReturn(Optional.of(testCalendar));
         when(holidayRepository.existsByCalendarIdAndHolidayDate(testCalendar.getId(), holidayDto.getHolidayDate()))
             .thenReturn(false);
         when(holidayRepository.save(any(Holiday.class))).thenReturn(testHoliday);
@@ -212,7 +217,7 @@ public class HolidayCalendarServiceTest {
             .holidayType("MANDATORY")
             .build();
 
-        when(calendarRepository.findById(testCalendar.getId())).thenReturn(Optional.of(testCalendar));
+        when(calendarRepository.findByIdAndCompanyId(testCalendar.getId(), companyId)).thenReturn(Optional.of(testCalendar));
 
         assertThrows(CalendarNotEditableException.class, () ->
             service.addHoliday(testCalendar.getId(), companyId, holidayDto)
@@ -232,7 +237,7 @@ public class HolidayCalendarServiceTest {
             .holidayType("MANDATORY")
             .build();
 
-        when(calendarRepository.findById(testCalendar.getId())).thenReturn(Optional.of(testCalendar));
+        when(calendarRepository.findByIdAndCompanyId(testCalendar.getId(), companyId)).thenReturn(Optional.of(testCalendar));
         when(holidayRepository.existsByCalendarIdAndHolidayDate(testCalendar.getId(), holidayDto.getHolidayDate()))
             .thenReturn(true);
 
@@ -250,14 +255,14 @@ public class HolidayCalendarServiceTest {
     void testIsHolidayExists() {
         LocalDate holidayDate = LocalDate.of(2026, 1, 26);
 
-        when(calendarRepository.findById(testCalendar.getId())).thenReturn(Optional.of(testCalendar));
+        when(calendarRepository.findByIdAndCompanyId(testCalendar.getId(), companyId)).thenReturn(Optional.of(testCalendar));
         when(holidayRepository.existsByCalendarIdAndHolidayDate(testCalendar.getId(), holidayDate))
             .thenReturn(true);
 
         boolean result = service.isHoliday(testCalendar.getId(), testCalendar.getCompanyId(), holidayDate);
 
         assertTrue(result);
-        verify(calendarRepository).findById(testCalendar.getId());
+        verify(calendarRepository).findByIdAndCompanyId(testCalendar.getId(), companyId);
         verify(holidayRepository).existsByCalendarIdAndHolidayDate(testCalendar.getId(), holidayDate);
     }
 
@@ -274,14 +279,14 @@ public class HolidayCalendarServiceTest {
             .dayOfWeek(1)  // Monday
             .build();
 
-        when(calendarRepository.findById(testCalendar.getId())).thenReturn(Optional.of(testCalendar));
+        when(calendarRepository.findByIdAndCompanyId(testCalendar.getId(), companyId)).thenReturn(Optional.of(testCalendar));
         when(weeklyOffConfigRepository.findByCalendarId(testCalendar.getId()))
             .thenReturn(List.of(config));
 
         boolean result = service.isWeeklyOff(testCalendar.getId(), testCalendar.getCompanyId(), mondayDate);
 
         assertTrue(result);
-        verify(calendarRepository).findById(testCalendar.getId());
+        verify(calendarRepository).findByIdAndCompanyId(testCalendar.getId(), companyId);
         verify(weeklyOffConfigRepository).findByCalendarId(testCalendar.getId());
     }
 
@@ -292,11 +297,12 @@ public class HolidayCalendarServiceTest {
     void testGetCalendarNotFound() {
         UUID calendarId = UUID.randomUUID();
 
-        when(calendarRepository.findById(calendarId)).thenReturn(Optional.empty());
+        when(calendarRepository.findByIdAndCompanyId(calendarId, companyId)).thenReturn(Optional.empty());
 
-        assertThrows(CalendarNotFoundException.class, () ->
+        ApiException error = assertThrows(ApiException.class, () ->
             service.getCalendar(calendarId, companyId)
         );
+        assertEquals(HttpStatus.NOT_FOUND, error.getStatus());
     }
 
     /**
@@ -306,11 +312,12 @@ public class HolidayCalendarServiceTest {
     void testGetCalendarUnauthorized() {
         UUID otherCompanyId = UUID.randomUUID();
 
-        when(calendarRepository.findById(testCalendar.getId())).thenReturn(Optional.of(testCalendar));
+        when(calendarRepository.findByIdAndCompanyId(testCalendar.getId(), otherCompanyId)).thenReturn(Optional.empty());
 
-        assertThrows(SecurityException.class, () ->
+        ApiException error = assertThrows(ApiException.class, () ->
             service.getCalendar(testCalendar.getId(), otherCompanyId)
         );
+        assertEquals(HttpStatus.NOT_FOUND, error.getStatus());
     }
 
     /**
@@ -318,7 +325,7 @@ public class HolidayCalendarServiceTest {
      */
     @Test
     void testArchiveCalendarSuccess() {
-        when(calendarRepository.findById(testCalendar.getId())).thenReturn(Optional.of(testCalendar));
+        when(calendarRepository.findByIdAndCompanyId(testCalendar.getId(), companyId)).thenReturn(Optional.of(testCalendar));
         when(calendarRepository.save(any(HolidayCalendar.class))).thenReturn(testCalendar);
         when(mapper.toDTO(testCalendar)).thenReturn(HolidayCalendarDTO.builder().build());
 
@@ -328,5 +335,34 @@ public class HolidayCalendarServiceTest {
         assertEquals(HolidayCalendar.CalendarStatus.ARCHIVED, testCalendar.getStatus());
 
         verify(calendarRepository).save(any(HolidayCalendar.class));
+    }
+
+    @Test
+    void resolveCalendarRejectsForeignEmployeeBeforeAssignmentLookup() {
+        UUID employeeId = UUID.randomUUID();
+        when(employeeRepository.existsByIdAndCompanyId(employeeId, companyId)).thenReturn(false);
+
+        ApiException error = assertThrows(ApiException.class,
+            () -> service.resolveCalendarForEmployee(companyId, employeeId, LocalDate.now()));
+
+        assertEquals(HttpStatus.NOT_FOUND, error.getStatus());
+        verifyNoInteractions(assignmentRepository);
+    }
+
+    @Test
+    void resolveCalendarRejectsAssignmentPointingToForeignCalendar() {
+        UUID employeeId = UUID.randomUUID();
+        LocalDate date = LocalDate.of(2026, 5, 1);
+        CalendarAssignment assignment = CalendarAssignment.builder().calendar(testCalendar).build();
+        when(employeeRepository.existsByIdAndCompanyId(employeeId, companyId)).thenReturn(true);
+        when(assignmentRepository.findEffectiveAssignmentForEmployee(companyId, employeeId, date))
+            .thenReturn(Optional.of(assignment));
+        when(calendarRepository.findByIdAndCompanyId(testCalendar.getId(), companyId)).thenReturn(Optional.empty());
+
+        ApiException error = assertThrows(ApiException.class,
+            () -> service.resolveCalendarForEmployee(companyId, employeeId, date));
+
+        assertEquals(HttpStatus.NOT_FOUND, error.getStatus());
+        verifyNoInteractions(mapper);
     }
 }

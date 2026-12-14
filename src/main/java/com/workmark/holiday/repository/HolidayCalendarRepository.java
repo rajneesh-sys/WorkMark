@@ -17,6 +17,8 @@ import java.util.UUID;
 @Repository
 public interface HolidayCalendarRepository extends JpaRepository<HolidayCalendar, UUID> {
 
+    Optional<HolidayCalendar> findByIdAndCompanyId(UUID id, UUID companyId);
+
     /**
      * Find published calendar for a company in a specific year
      */
