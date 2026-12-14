@@ -90,7 +90,6 @@ public class HolidayCalendarControllerTest {
 
         // Setup security context mock
         when(securityContext.getCurrentUserId()).thenReturn(userId);
-        when(securityContext.isHrOrAdmin()).thenReturn(true);
 
         testCalendarDTO = HolidayCalendarDTO.builder()
             .id(calendarId)
@@ -193,7 +192,7 @@ public class HolidayCalendarControllerTest {
      * Test: POST /api/v1/companies/{companyId}/holiday-calendars/{calendarId}/publish - Publish calendar (Authorized)
      */
     @Test
-    @WithMockUser(roles = "SUPER_ADMIN")
+    @WithMockUser(roles = "HR")
     void testPublishCalendarEndpoint() throws Exception {
         HolidayCalendarDTO publishedDTO = HolidayCalendarDTO.builder()
             .id(calendarId)

@@ -1,5 +1,31 @@
 # WorkMark Release 1.2 — Phase 0 Audit Complete
 
+> **Holiday calendar security hotfix:** The Phase 0 assessment below is historical.
+> The holiday API now resolves the actor through `CurrentTenant`, requires the
+> URL company to match the authenticated tenant, and scopes calendar and
+> employee ownership checks to that tenant. A missing authentication returns
+> 401, a company mismatch returns 403, and a foreign or missing nested resource
+> returns 404. Tenantless Super Admin accounts have no holiday tenant access.
+> Existing write-role annotations and endpoint DTOs are unchanged.
+>
+> PostgreSQL integration tests exercise real JWT authentication, all holiday
+> routes across tenants, nested ownership, and publish/archive actor IDs. The
+> Gradle build passed; its shutdown logs included scheduled-worker database
+> connection errors after test containers stopped. The runtime dependency scan
+> reported no vulnerabilities, but its Sonatype analyzer was unavailable due
+> to missing credentials. OpenAPI generation and selected holiday response
+> codes were checked, not a complete contract comparison. Staging and
+> production validation remain outstanding.
+>
+> **Deployment:** After review and CI, deploy the built application using the
+> normal release process to an authorized staging environment with V19 already
+> applied; do not alter historical migrations. Verify valid Company Admin and
+> HR creation, same-tenant listing, 401/403/404 isolation, and publish/archive
+> audit actors using test tenants. Monitor failures before any separately
+> approved production rollout. If rollback is needed, redeploy the previous
+> application artifact; no schema rollback is required, but that artifact
+> restores the known authentication and tenant-isolation defects.
+
 **Status:** ✅ AUDIT COMPLETE — AWAITING APPROVAL
 **Date:** 2026-12-13
 **Checkpoint:** Phase 0 (Read-only System Audit and Technical Design)

@@ -31,6 +31,8 @@ public class WeeklyOffConfig {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "calendar_id", nullable = false)
+    @lombok.EqualsAndHashCode.Exclude
+    @lombok.ToString.Exclude
     private HolidayCalendar calendar;
 
     @Column(nullable = false)
