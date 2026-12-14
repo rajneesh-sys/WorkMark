@@ -1,4 +1,4 @@
-#!/bin/sh
+/bin/sh
 set -eu
 
 : "${POSTGRES_APP_USER:?POSTGRES_APP_USER is required}"

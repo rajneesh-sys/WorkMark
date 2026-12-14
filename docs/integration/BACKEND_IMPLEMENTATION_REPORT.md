@@ -70,4 +70,3 @@ The OpenAPI document was compared with the relevant controllers, DTOs and securi
 - Configuration and schema: `application.yml`, `application-dev.yml`, `application-staging.yml`, `application-prod.yml`, `V15__platform_company_management.sql`.
 - Tests: `AuthServiceTest.java`, `PostgresAccountTokenOutboxIntegrationTest.java`, `SmtpAccountTokenDeliveryTest.java`, `CompanyOnboardingIntegrationTest.java`, `CompanyServiceTest.java`.
 - Documentation: `README.md`, [BACKEND_IMPLEMENTATION_REPORT.md](./BACKEND_IMPLEMENTATION_REPORT.md), [FRONTEND_API_CONTRACT.md](./FRONTEND_API_CONTRACT.md), [openapi.yaml](./openapi.yaml).
-
