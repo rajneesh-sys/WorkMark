@@ -3,6 +3,7 @@ package com.workmark.auth.service;
 import com.workmark.auth.dto.AuthResponse;
 import com.workmark.auth.dto.ActivateAccountRequest;
 import com.workmark.auth.dto.CreateCompanyAccountRequest;
+import com.workmark.auth.dto.CreateEmployeeAccountRequest;
 import com.workmark.auth.dto.CompanyOnboardingResponse;
 import com.workmark.auth.dto.CompanyRegistrationRequest;
 import com.workmark.auth.dto.PasswordResetConfirmation;
@@ -202,6 +203,28 @@ class AuthServiceTest {
 
         assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, error.getStatus());
         verifyNoInteractions(users, employees);
+    }
+
+    @Test
+    void changedEmployeeEmailCannotBeUsedToProvisionAnotherLinkedAccount() {
+        UUID companyId = UUID.randomUUID();
+        Employee employee = new Employee(companyId, "E1", "Test", "Employee", "new@example.com",
+                null, null, null, null, java.time.LocalDate.of(2026, 1, 1));
+        when(employees.findForUpdateByIdAndCompanyId(employee.getId(), companyId))
+                .thenReturn(java.util.Optional.of(employee));
+        when(users.existsByCompanyIdAndEmployeeId(companyId, employee.getId())).thenReturn(true);
+
+        var employeeError = assertThrows(com.workmark.common.exception.ApiException.class,
+                () -> service().createEmployeeAccount(companyId, companyAdmin(companyId),
+                        new CreateEmployeeAccountRequest(employee.getId())));
+        var managerError = assertThrows(com.workmark.common.exception.ApiException.class,
+                () -> service().createCompanyAccount(companyId, companyAdmin(companyId),
+                        new CreateCompanyAccountRequest(UserRole.MANAGER, null, null, employee.getId())));
+
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, employeeError.getStatus());
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, managerError.getStatus());
+        verify(users, never()).save(any(UserAccount.class));
+        verifyNoInteractions(activationTokens, tokenOutbox);
     }
 
     @Test

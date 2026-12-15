@@ -19,6 +19,7 @@ public interface UserAccountRepository extends JpaRepository<UserAccount, UUID> 
     @Query("select u from UserAccount u where lower(u.email) = lower(:email)")
     Optional<UserAccount> findForUpdateByEmailIgnoreCase(@Param("email") String email);
     boolean existsByEmailIgnoreCase(String email);
+    boolean existsByCompanyIdAndEmployeeId(UUID companyId, UUID employeeId);
     boolean existsByRole(UserRole role);
     @Query("""
             select count(u) > 0 from UserAccount u

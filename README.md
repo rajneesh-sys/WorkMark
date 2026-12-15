@@ -145,7 +145,7 @@ The encrypted, bounded asynchronous request stage is controlled by `PASSWORD_RES
 
 Set `WORKMARK_FRONTEND_BASE_URL` to the HTTPS frontend origin in staging/production so token emails link to `/activate` and `/reset-password`. HTTP is permitted only for development/test loopback. Callback tokens are query parameters: the frontend must remove them from the URL immediately and hosting/proxy logs must not record them. A Super Admin can discover and manage companies through the directory and lifecycle operations described in [the integration contract](docs/integration/FRONTEND_API_CONTRACT.md). The legacy company status endpoint now requires a reason. Archive is reversible and does not delete tenant data; restoring leaves the company suspended. See [the implementation report](docs/integration/BACKEND_IMPLEMENTATION_REPORT.md) for migration, SMTP, security and deployment gates.
 
-Company administrators and HR can create employee logins using `POST /api/v1/auth/employee-account`. A company administrator can create HR or manager logins at `POST /api/v1/auth/company-account`. `POST /api/v1/auth/password` lets a user change their password; all existing access tokens are invalidated and the user must sign in again.
+Company administrators and HR can create employee logins using `POST /api/v1/auth/employee-account`. A company administrator can create HR or manager logins at `POST /api/v1/auth/company-account`. Creating an employee or manager login is rejected if any account is already linked to that employee, including a disabled or pending account. `POST /api/v1/auth/password` lets a user change their password; all existing access tokens are invalidated and the user must sign in again.
 
 ## Modules
 

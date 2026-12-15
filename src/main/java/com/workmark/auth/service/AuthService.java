@@ -223,6 +223,7 @@ public class AuthService {
         if (employee.getStatus() != com.workmark.employee.entity.EmployeeStatus.ACTIVE) {
             throw new ApiException(HttpStatus.CONFLICT, "Cannot create an account for an inactive employee");
         }
+        requireNoLinkedAccount(companyId, employee.getId());
         if (users.existsByEmailIgnoreCase(employee.getEmail())) {
             throw new ApiException(HttpStatus.CONFLICT, "An account already uses this employee email");
         }
@@ -257,6 +258,7 @@ public class AuthService {
             if (linkedEmployee.getStatus() != com.workmark.employee.entity.EmployeeStatus.ACTIVE) {
                 throw new ApiException(HttpStatus.CONFLICT, "Cannot create an account for an inactive employee");
             }
+            requireNoLinkedAccount(companyId, linkedEmployee.getId());
             if (request.email() != null && !request.email().equalsIgnoreCase(linkedEmployee.getEmail())) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "Manager account email must match the employee record");
             }
@@ -382,6 +384,12 @@ public class AuthService {
             if (actor.getRole() == role) return;
         }
         throw new ApiException(HttpStatus.FORBIDDEN, "You are not authorized to create accounts");
+    }
+
+    private void requireNoLinkedAccount(UUID companyId, UUID employeeId) {
+        if (users.existsByCompanyIdAndEmployeeId(companyId, employeeId)) {
+            throw new ApiException(HttpStatus.CONFLICT, "An account is already linked to this employee");
+        }
     }
 
     private AuthResponse response(CurrentUser user) {
