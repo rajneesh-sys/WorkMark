@@ -90,6 +90,7 @@ jobs:
               "com.workmark.auth.service.PasswordResetRequestQueueIntegrationTest": 16,
               "com.workmark.company.CompanyOnboardingIntegrationTest": 11,
               "com.workmark.leave.service.LeaveLedgerConcurrencyIntegrationTest": 5,
+              "com.workmark.employee.importing.EmployeeImportIntegrationTest": 12,
           }
           errors = []
           total = 0

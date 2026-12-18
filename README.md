@@ -155,7 +155,7 @@ Read-only reporting is available under `/api/v1/reporting`. Workforce, recorded 
 |---|---|
 | Auth | `/auth/login`, `/auth/activate`, `/auth/logout`, `/auth/me` |
 | Company | `POST /companies` (Super Admin only), `/companies/me`, `/companies/{id}/status` (Super Admin only; transitions are audited) |
-| Employee | `/employees` |
+| Employee | `/employees`, `/employees/imports` (bulk CSV/XLSX import: template, preview, confirm, error report, history) |
 | Department | `/departments` |
 | Leave | `/leaves`, `/leaves/pending`, `/leaves/policies`, `/leaves/balances`, `/leaves/{id}/history`, `/leaves/{id}/approve`, `/leaves/{id}/reject`, `/leaves/{id}/cancel` |
 | Attendance | `/attendance/check-in`, `/attendance/check-out`, `/attendance/daily`, `/attendance/employee`, `/attendance/{id}/corrections`, `/attendance/summary/monthly` |
@@ -163,6 +163,8 @@ Read-only reporting is available under `/api/v1/reporting`. Workforce, recorded 
 Employee, department, attendance, leave request, balance ledger and leave history list APIs accept Spring pageable parameters (`page`, `size`, and `sort`); page size is capped at 100. Department deletion is rejected while employees reference it. Employee and department status values are `ACTIVE` and `INACTIVE`. Leave days are counted as inclusive calendar days; holiday/weekend calendars and half-day policies are intentionally not included. Paid leave approvals require an active leave policy and available ledger balance. HR and company administrators can manage policy and allocation; unpaid leave does not consume a balance. Approved future leave cancellation restores its balance and every leave status transition is audited. Carry-forward limits are supported, but non-zero carry-forward expiry is rejected until the ledger can correctly account for consumption across expiring allocation lots.
 
 Attendance check-in uses the company's configured IANA timezone (UTC by default); update it through the company profile. Check-out can close an open check-in from the previous local day. HR and company administrators can correct attendance only with a reason; before/after values are retained in an immutable audit history. Attendance summary totals cover one employee and one calendar month.
+
+Company administrators and HR can create employees in bulk from a CSV, XLSX or XLS file under `/api/v1/employees/imports`: download a tenant-scoped template, upload the file for validation and preview (duplicates, unknown departments/managers, manager cycles, invalid dates), then confirm. Confirmation re-validates every row and inserts atomically by default; rows are never overwritten, formulas are never evaluated, and optional login-account provisioning reuses the activation outbox. Limits are configured with `EMPLOYEE_IMPORT_*` variables (default 2 MiB / 1000 rows); V21 adds the `employee_imports` audit table. See [docs/employee-import](docs/employee-import/01-architecture-and-api-design.md) and its [OpenAPI](docs/employee-import/openapi.yaml).
 
 ## Tenant and authorization model
 

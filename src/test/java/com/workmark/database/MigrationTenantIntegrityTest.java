@@ -60,7 +60,7 @@ class MigrationTenantIntegrityTest {
                 .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
                 .schemas(schema).load();
         upgraded.migrate();
-        assertEquals(MigrationVersion.fromVersion("20"), upgraded.info().current().getVersion());
+        assertEquals(MigrationVersion.fromVersion("21"), upgraded.info().current().getVersion());
         UUID event = UUID.randomUUID();
         jdbc.update("""
                 insert into export_upgrade.report_export_audit_events(id, request_id, company_id, actor_id, actor_role,

@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -14,4 +15,5 @@ public interface DepartmentRepository extends JpaRepository<Department, UUID> {
     boolean existsByCompanyIdAndDepartmentNameIgnoreCase(UUID companyId, String name);
     boolean existsByCompanyIdAndDepartmentNameIgnoreCaseAndIdNot(UUID companyId, String name, UUID id);
     boolean existsByIdAndCompanyId(UUID id, UUID companyId);
+    List<Department> findAllByCompanyId(UUID companyId);
 }
