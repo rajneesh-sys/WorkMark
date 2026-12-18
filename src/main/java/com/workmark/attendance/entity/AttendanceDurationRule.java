@@ -5,22 +5,27 @@ import org.springframework.http.HttpStatus;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 
 public final class AttendanceDurationRule {
     private static final Duration MINIMUM_PRESENT_DURATION = Duration.ofHours(3);
 
     private AttendanceDurationRule() {}
 
+    public static Instant normalize(Instant instant) {
+        return instant == null ? null : instant.truncatedTo(ChronoUnit.MICROS);
+    }
+
     public static AttendanceStatus automaticStatus(Instant checkIn, Instant checkOut) {
         if (checkOut == null) return AttendanceStatus.IN_PROGRESS;
-        return duration(checkIn, checkOut).compareTo(MINIMUM_PRESENT_DURATION) > 0
+        return duration(normalize(checkIn), normalize(checkOut)).compareTo(MINIMUM_PRESENT_DURATION) > 0
                 ? AttendanceStatus.PRESENT : AttendanceStatus.ABSENT;
     }
 
     public static Integer workingMinutes(Instant checkIn, Instant checkOut) {
         if (checkOut == null) return null;
         try {
-            return Math.toIntExact(duration(checkIn, checkOut).toMinutes());
+            return Math.toIntExact(duration(normalize(checkIn), normalize(checkOut)).toMinutes());
         } catch (ArithmeticException exception) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Attendance duration is too long");
         }

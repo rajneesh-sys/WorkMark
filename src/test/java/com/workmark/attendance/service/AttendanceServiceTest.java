@@ -110,7 +110,7 @@ class AttendanceServiceTest {
     void checkoutRejectsNegativeDurationWithoutChangingTheRecord() {
         Instant start = Instant.parse("2026-03-08T23:00:00Z");
         Attendance record = new Attendance(UUID.randomUUID(), UUID.randomUUID(), LocalDate.of(2026, 3, 8), start);
-        assertThrows(ApiException.class, () -> record.checkOut(start.minusNanos(1)));
+        assertThrows(ApiException.class, () -> record.checkOut(start.minusNanos(1000)));
         assertEquals(AttendanceStatus.IN_PROGRESS, record.getStatus());
         assertNull(record.getCheckOutTime());
         assertNull(record.getTotalWorkingMinutes());
@@ -135,10 +135,24 @@ class AttendanceServiceTest {
                 start.plusSeconds(1), AttendanceStatus.IN_PROGRESS));
         record.correct(LocalDate.of(2026, 3, 8), start, start.plusSeconds(10801), AttendanceStatus.PRESENT);
         assertEquals(AttendanceStatus.PRESENT, record.getStatus());
-        record.correct(LocalDate.of(2026, 3, 8), start, start.plusSeconds(10800).plusNanos(1),
+        record.correct(LocalDate.of(2026, 3, 8), start, start.plusSeconds(10800).plusNanos(1000),
                 AttendanceStatus.PRESENT);
         record.correct(LocalDate.of(2026, 3, 8), start, null, AttendanceStatus.IN_PROGRESS);
         assertNull(record.getTotalWorkingMinutes());
+    }
+
+    @Test
+    void normalizesTimestampsBeforeComparingAndPersisting() {
+        Instant start = Instant.parse("2026-03-08T23:00:00.123456789Z");
+        for (long offset : new long[]{-1000, 0, 1, 1000}) {
+            Attendance record = new Attendance(UUID.randomUUID(), UUID.randomUUID(),
+                    LocalDate.of(2026, 3, 8), start);
+            record.checkOut(start.plusSeconds(10800).plusNanos(offset));
+            assertEquals(Instant.parse("2026-03-08T23:00:00.123456Z"), record.getCheckInTime());
+            assertEquals(offset >= 1000 ? AttendanceStatus.PRESENT : AttendanceStatus.ABSENT, record.getStatus());
+            assertEquals(record.getCheckOutTime().truncatedTo(java.time.temporal.ChronoUnit.MICROS),
+                    record.getCheckOutTime());
+        }
     }
 
     @Test

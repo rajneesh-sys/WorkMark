@@ -39,7 +39,7 @@ public class Attendance extends AuditedEntity {
         this.companyId = companyId;
         this.employeeId = employeeId;
         this.attendanceDate = date;
-        this.checkInTime = checkIn;
+        this.checkInTime = AttendanceDurationRule.normalize(checkIn);
         this.status = AttendanceStatus.IN_PROGRESS;
     }
     public UUID getId() { return id; }
@@ -57,13 +57,16 @@ public class Attendance extends AuditedEntity {
         if (time == null) {
             throw new IllegalArgumentException("Check-out time is required");
         }
-        AttendanceStatus finalStatus = AttendanceDurationRule.automaticStatus(checkInTime, time);
-        Integer minutes = AttendanceDurationRule.workingMinutes(checkInTime, time);
-        checkOutTime = time;
+        Instant normalizedTime = AttendanceDurationRule.normalize(time);
+        AttendanceStatus finalStatus = AttendanceDurationRule.automaticStatus(checkInTime, normalizedTime);
+        Integer minutes = AttendanceDurationRule.workingMinutes(checkInTime, normalizedTime);
+        checkOutTime = normalizedTime;
         totalWorkingMinutes = minutes;
         status = finalStatus;
     }
     public void correct(LocalDate date, Instant checkIn, Instant checkOut, AttendanceStatus correctedStatus) {
+        checkIn = AttendanceDurationRule.normalize(checkIn);
+        checkOut = AttendanceDurationRule.normalize(checkOut);
         AttendanceDurationRule.validateCorrection(checkIn, checkOut, correctedStatus);
         Integer minutes = AttendanceDurationRule.workingMinutes(checkIn, checkOut);
         attendanceDate = date;

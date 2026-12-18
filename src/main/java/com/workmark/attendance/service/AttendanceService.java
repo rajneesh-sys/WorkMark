@@ -87,11 +87,16 @@ public class AttendanceService {
             throw new ApiException(HttpStatus.CONFLICT, "Attendance has already been checked out");
         }
         Instant checkoutTime = Instant.now(clock);
-        if (checkoutTime.isBefore(record.getCheckInTime())) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "Check-out cannot be before check-in");
-        }
         record.checkOut(checkoutTime);
         return view(record);
+    }
+
+    @Transactional(readOnly = true)
+    public AttendanceView open(UUID companyId, CurrentUser user, UUID requestedEmployeeId) {
+        accessPolicy.requireTenant(companyId, user);
+        UUID employeeId = resolveEmployee(user, requestedEmployeeId);
+        activeEmployee(companyId, user, employeeId, false);
+        return attendance.findOpenByCompanyAndEmployee(companyId, employeeId).map(this::view).orElse(null);
     }
 
     @Transactional(readOnly = true)
@@ -160,14 +165,17 @@ public class AttendanceService {
         }
         Attendance record = attendance.findForUpdateByIdAndCompanyId(attendanceId, companyId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Attendance record not found"));
-        AttendanceDurationRule.validateCorrection(request.checkInTime(), request.checkOutTime(), request.status());
-        Integer minutes = AttendanceDurationRule.workingMinutes(request.checkInTime(), request.checkOutTime());
+        Instant checkIn = AttendanceDurationRule.normalize(request.checkInTime());
+        Instant checkOut = AttendanceDurationRule.normalize(request.checkOutTime());
+        AttendanceDurationRule.validateCorrection(checkIn, checkOut, request.status());
+        Integer minutes = AttendanceDurationRule.workingMinutes(checkIn, checkOut);
         AttendanceCorrection.AttendanceCorrectionRequestValues values =
                 new AttendanceCorrection.AttendanceCorrectionRequestValues(request.attendanceDate(),
-                        request.checkInTime(), request.checkOutTime(), minutes, request.status());
+                        checkIn, checkOut, minutes, request.status());
         try {
-            corrections.save(new AttendanceCorrection(record, user.getId(), request.reason(), clock.instant(), values));
-            record.correct(request.attendanceDate(), request.checkInTime(), request.checkOutTime(), request.status());
+            corrections.save(new AttendanceCorrection(record, user.getId(), request.reason(),
+                    AttendanceDurationRule.normalize(clock.instant()), values));
+            record.correct(request.attendanceDate(), checkIn, checkOut, request.status());
         } catch (DataIntegrityViolationException exception) {
             throw new ApiException(HttpStatus.CONFLICT,
                     "The corrected attendance conflicts with existing attendance data");

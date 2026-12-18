@@ -1045,6 +1045,149 @@ class ReportingIntegrationTest {
     }
 
     @Test
+    void legacyOpenPresentRecordsAreCheckedOutByDurationWithinTenant() throws Exception {
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                insert into attendance(id, company_id, employee_id, attendance_date, check_in_time, status,
+                    created_at, updated_at) values (?, ?, ?, date '2026-01-02',
+                    timestamptz '2026-01-02 21:30:00+00', 'PRESENT', now(), now())
+                """, id, company.getId(), manager.getId());
+        jdbc.update("""
+                update attendance set attendance_date = date '2025-12-20',
+                    check_in_time = timestamptz '2025-12-20 21:29:59+00'
+                where company_id = ? and employee_id = ?
+                """, company.getId(), other.getId());
+        String managerRequest = "{\"employeeId\":\"" + manager.getId() + "\"}";
+        mvc.perform(get("/api/v1/attendance/open").header(HttpHeaders.AUTHORIZATION, bearer(employeeAccount)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("PRESENT"))
+                .andExpect(jsonPath("$.data.attendanceDate").value("2025-12-20"));
+        mvc.perform(get("/api/v1/attendance/open").header(HttpHeaders.AUTHORIZATION, bearer(employeeAccount))
+                        .param("employeeId", manager.getId().toString())).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/attendance/open").header(HttpHeaders.AUTHORIZATION, bearer(admin))
+                        .param("employeeId", foreign.getId().toString())).andExpect(status().isNotFound());
+        report.setStatus(EmployeeStatus.ACTIVE);
+        employees.saveAndFlush(report);
+        mvc.perform(get("/api/v1/attendance/open").header(HttpHeaders.AUTHORIZATION, bearer(managerAccount))
+                        .param("employeeId", report.getId().toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.employeeId").value(report.getId().toString()));
+        mvc.perform(get("/api/v1/attendance/open").header(HttpHeaders.AUTHORIZATION, bearer(managerAccount))
+                        .param("employeeId", other.getId().toString())).andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/attendance/check-in")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(employeeAccount))).andExpect(status().isConflict());
+        mvc.perform(post("/api/v1/attendance/check-out")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(employeeAccount))
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content(managerRequest))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/attendance/check-out")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(admin))
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"employeeId\":\"" + foreign.getId() + "\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/attendance/check-out")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(admin))
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content(managerRequest))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("ABSENT"))
+                .andExpect(jsonPath("$.data.totalWorkingMinutes").value(180));
+        mvc.perform(post("/api/v1/attendance/check-out")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(employeeAccount)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("PRESENT"));
+        mvc.perform(get("/api/v1/attendance/open").header(HttpHeaders.AUTHORIZATION, bearer(employeeAccount)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").doesNotExist());
+        assertEquals(0, jdbc.queryForObject(
+                "select count(*) from attendance_corrections where attendance_id = ?", Integer.class, id));
+        assertEquals("ABSENT", jdbc.queryForObject("select status from attendance where id = ?", String.class, id));
+        assertEquals(1, jdbc.queryForObject(
+                "select count(*) from attendance where employee_id = ? and status = 'PRESENT' and check_out_time is null",
+                Integer.class, foreign.getId()));
+    }
+
+    @Test
+    void correctedPresentStatusMatchesPersistedElapsedDuration() throws Exception {
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                insert into attendance(id, company_id, employee_id, attendance_date, check_in_time, status,
+                    created_at, updated_at) values (?, ?, ?, date '2026-01-02',
+                    timestamptz '2026-01-02 08:00:00+00', 'IN_PROGRESS', now(), now())
+                """, id, company.getId(), manager.getId());
+        String invalidBody = """
+                {"attendanceDate":"2026-01-02","checkInTime":"2026-01-02T08:00:00Z",
+                 "checkOutTime":"2026-01-02T11:00:00.000000001Z","status":"PRESENT","reason":"Correction"}
+                """;
+        mvc.perform(post("/api/v1/attendance/{id}/corrections", id)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(hr))
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content(invalidBody))
+                .andExpect(status().isBadRequest());
+        String body = """
+                {"attendanceDate":"2026-01-02","checkInTime":"2026-01-02T08:00:00.123456789Z",
+                 "checkOutTime":"2026-01-02T11:00:00.123457001Z","status":"PRESENT","reason":"Correction"}
+                """;
+        mvc.perform(post("/api/v1/attendance/{id}/corrections", id)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(hr))
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.checkInTime").value("2026-01-02T08:00:00.123456Z"))
+                .andExpect(jsonPath("$.data.checkOutTime").value("2026-01-02T11:00:00.123457Z"));
+        assertEquals(Boolean.TRUE, jdbc.queryForObject("""
+                select check_out_time - check_in_time > interval '3 hours'
+                from attendance where id = ?
+                """, Boolean.class, id));
+        assertEquals(1, jdbc.queryForObject("""
+                select count(*) from attendance a join attendance_corrections c on c.attendance_id = a.id
+                where a.id = ? and a.check_in_time = c.corrected_check_in_time
+                and a.check_out_time = c.corrected_check_out_time and c.corrected_status = a.status
+                """, Integer.class, id));
+        mvc.perform(get("/api/v1/reporting/attendance/records").header(HttpHeaders.AUTHORIZATION, bearer(admin))
+                        .param("from", "2026-01-02").param("to", "2026-01-02")
+                        .param("employeeId", manager.getId().toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.page.content[0].status").value("PRESENT"));
+        for (String format : new String[]{"csv", "xlsx"}) {
+            MockHttpServletResponse response = mvc.perform(get("/api/v1/reporting/exports/attendance-records")
+                            .header(HttpHeaders.AUTHORIZATION, bearer(admin)).param("format", format)
+                            .param("from", "2026-01-02").param("to", "2026-01-02")
+                            .param("employeeId", manager.getId().toString()))
+                    .andExpect(status().isOk()).andReturn().getResponse();
+            if (format.equals("csv")) {
+                org.junit.jupiter.api.Assertions.assertTrue(response.getContentAsString().contains("PRESENT"));
+                org.junit.jupiter.api.Assertions.assertTrue(response.getContentAsString().contains("2026-01-02T08:00:00.123456Z"));
+                org.junit.jupiter.api.Assertions.assertTrue(response.getContentAsString().contains("2026-01-02T11:00:00.123457Z"));
+            } else {
+                try (var workbook = org.apache.poi.ss.usermodel.WorkbookFactory.create(
+                        new ByteArrayInputStream(response.getContentAsByteArray()))) {
+                    boolean found = false, foundIn = false, foundOut = false;
+                    for (var row : workbook.getSheet("Report")) {
+                        for (var cell : row) {
+                            if (cell.getCellType() == org.apache.poi.ss.usermodel.CellType.STRING
+                                    && cell.getStringCellValue().equals("PRESENT")) found = true;
+                            if (cell.getCellType() == org.apache.poi.ss.usermodel.CellType.STRING
+                                    && cell.getStringCellValue().equals("2026-01-02T08:00:00.123456Z")) foundIn = true;
+                            if (cell.getCellType() == org.apache.poi.ss.usermodel.CellType.STRING
+                                    && cell.getStringCellValue().equals("2026-01-02T11:00:00.123457Z")) foundOut = true;
+                        }
+                    }
+                    org.junit.jupiter.api.Assertions.assertTrue(found);
+                    org.junit.jupiter.api.Assertions.assertTrue(foundIn);
+                    org.junit.jupiter.api.Assertions.assertTrue(foundOut);
+                }
+            }
+        }
+        String statusOnly = """
+                {"attendanceDate":"2026-01-02","checkInTime":"2026-01-02T08:00:00.123456Z",
+                 "checkOutTime":"2026-01-02T11:00:00.123457Z","status":"ABSENT","reason":"Status review"}
+                """;
+        mvc.perform(post("/api/v1/attendance/{id}/corrections", id)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(hr))
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content(statusOnly))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.checkInTime").value("2026-01-02T08:00:00.123456Z"))
+                .andExpect(jsonPath("$.data.checkOutTime").value("2026-01-02T11:00:00.123457Z"));
+        assertEquals(1, jdbc.queryForObject("""
+                select count(*) from attendance_corrections where attendance_id = ? and corrected_status = 'ABSENT'
+                and original_check_in_time = corrected_check_in_time
+                and original_check_out_time = corrected_check_out_time
+                """, Integer.class, id));
+    }
+
+    @Test
     void allSupportedReportsExportAndSelfScopeRemainsRestricted() throws Exception {
         leave(report, "SICK", "2026-01-03", "2026-01-04", "2", "APPROVED");
         leave(report, "CASUAL", "2026-01-10", "2026-01-10", "1", "PENDING");
