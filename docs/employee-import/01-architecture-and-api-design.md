@@ -140,6 +140,12 @@ no existing tables change.
 | `spring.servlet.multipart.max-file-size` | 5 MB | `EMPLOYEE_IMPORT_MAX_UPLOAD`          |
 
 Bounds are validated at startup (`EmployeeImportProperties.validate`).
+`GET /limits` advertises the effective file maximum: the minimum of the parser
+limit and multipart file/request limits (with a multipart-envelope allowance).
+The frontend does not substitute a local limit when this endpoint is unavailable.
+The deployed Azure ingress/reverse proxy must accept at least the advertised
+file size plus its multipart envelope; this repository does not change or attest
+the production ingress configuration.
 
 ## 8. Authorization
 

@@ -90,26 +90,40 @@ public class EmployeeImportRepository {
         return count == null ? 0 : count;
     }
 
-    public void markConfirming(UUID id, ImportMode mode, boolean provisionAccounts, Instant at) {
-        jdbc.update("update employee_imports set import_mode = ?, provision_accounts = ?, confirmed_at = ? where id = ?",
-                mode.name(), provisionAccounts, Timestamp.from(at), id);
+    public void markConfirming(UUID id, UUID companyId, ImportMode mode, boolean provisionAccounts, Instant at) {
+        int updated = jdbc.update("""
+                update employee_imports set import_mode = ?, provision_accounts = ?, confirmed_at = ?
+                where id = ? and company_id = ? and status = 'PENDING_CONFIRMATION'
+                """, mode.name(), provisionAccounts, Timestamp.from(at), id, companyId);
+        if (updated != 1) {
+            throw new IllegalStateException("Employee import is no longer pending confirmation");
+        }
     }
 
-    public void complete(UUID id, ImportStatus status, ImportSummary summary, List<ImportRow> rows,
+    public void complete(UUID id, UUID companyId, ImportStatus status, ImportSummary summary, List<ImportRow> rows,
                          String failureReason, Instant at) {
-        jdbc.update("""
+        int updated = jdbc.update("""
                 update employee_imports
                 set status = ?, created_rows = ?, skipped_rows = ?, accounts_provisioned = ?, rows = cast(? as jsonb),
                     failure_reason = ?, completed_at = ?
-                where id = ?
+                where id = ? and company_id = ? and status = 'PENDING_CONFIRMATION'
                 """, status.name(), summary.createdRows(), summary.skippedRows(), summary.accountsProvisioned(),
-                write(rows), failureReason, Timestamp.from(at), id);
+                write(rows), failureReason, Timestamp.from(at), id, companyId);
+        if (updated != 1) {
+            throw new IllegalStateException("Employee import is no longer pending confirmation");
+        }
     }
 
     /** Records a terminal outcome without touching row detail; used after a rolled-back commit attempt. */
-    public void fail(UUID id, ImportStatus status, String failureReason, Instant at) {
-        jdbc.update("update employee_imports set status = ?, failure_reason = ?, completed_at = ? where id = ?",
-                status.name(), failureReason, Timestamp.from(at), id);
+    public int fail(UUID id, UUID companyId, ImportStatus status, String failureReason, Instant at) {
+        return jdbc.update("""
+                update employee_imports
+                set status = ?, rows = case when ? = 'EXPIRED' then null else rows end,
+                    failure_reason = ?, completed_at = ?
+                where id = ? and company_id = ? and status = 'PENDING_CONFIRMATION'
+                    and ? in ('FAILED', 'REJECTED', 'EXPIRED')
+                """, status.name(), status.name(), failureReason, Timestamp.from(at), id, companyId,
+                status.name());
     }
 
     public int expirePending(Instant now) {

@@ -3,6 +3,7 @@ package com.workmark.employee.importing;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.workmark.auth.dto.CreateEmployeeAccountRequest;
+import com.workmark.auth.service.AccountTokenDelivery;
 import com.workmark.auth.entity.UserAccount;
 import com.workmark.auth.entity.UserRole;
 import com.workmark.auth.repository.UserAccountRepository;
@@ -55,8 +56,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -66,7 +71,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(properties = {
         "app.jwt.secret=employee-import-integration-secret-more-than-32-characters",
-        "app.employee-import.max-file-bytes=4096",
+        "app.auth.outbox.encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "app.employee-import.max-file-bytes=12288",
         "app.employee-import.max-rows=50",
         "spring.servlet.multipart.max-file-size=8KB",
         "spring.servlet.multipart.max-request-size=16KB"
@@ -98,6 +104,8 @@ class EmployeeImportIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired EmployeeImportService service;
     @MockitoSpyBean AuthService auth;
+    @MockitoSpyBean EmployeeImportRepository importRepository;
+    @MockitoSpyBean AccountTokenDelivery tokenDelivery;
 
     Company company;
     Company foreignCompany;
@@ -210,13 +218,17 @@ class EmployeeImportIntegrationTest {
         assertEquals("VALID", rows.get(6).get("status").asText());
         UUID importId = UUID.fromString(preview.get("id").asText());
 
-        JsonNode rejected = confirm(hr, importId, "{\"mode\":\"ALL_OR_NOTHING\"}", HttpStatus.OK);
+        JsonNode rejected = confirm(hr, importId,
+                "{\"mode\":\"ALL_OR_NOTHING\",\"provisionAccounts\":true}", HttpStatus.OK);
         assertEquals("REJECTED", rejected.get("status").asText());
         assertEquals(0, rejected.get("summary").get("createdRows").asInt());
         assertTrue(rejected.get("failureReason").asText().contains("nothing was imported"));
         assertEquals("SKIPPED", rejected.get("rows").get(6).get("status").asText());
         assertEquals(2, jdbc.queryForObject("select count(*) from employees where company_id = ?", Integer.class,
                 company.getId()));
+        assertEquals(0, jdbc.queryForObject(
+                "select count(*) from user_accounts where company_id = ? and role = 'EMPLOYEE' and email like '%@example.com'",
+                Integer.class, company.getId()));
 
         MvcResult report = mvc.perform(get("/api/v1/employees/imports/" + importId + "/error-report")
                         .header(HttpHeaders.AUTHORIZATION, bearer(hr)))
@@ -283,6 +295,9 @@ class EmployeeImportIntegrationTest {
                 + code("A") + ",Asha,Verma,asha-" + suffix + "@example.com,,,,,2025-01-15\n"
                 + code("B") + ",Ravi,Rao,ravi-" + suffix + "@example.com,,,,,2025-01-15\n";
         UUID importId = UUID.fromString(upload(admin, "people.csv", csv, HttpStatus.CREATED).get("id").asText());
+        int outboxBefore = jdbc.queryForObject(
+                "select count(*) from account_token_outbox where status = 'PENDING'", Integer.class);
+        doReturn(false).when(tokenDelivery).exposesDevelopmentToken();
         doCallRealMethod().doThrow(new ApiException(HttpStatus.CONFLICT, "An account already uses this employee email"))
                 .when(auth).createEmployeeAccount(eq(company.getId()), any(), any(CreateEmployeeAccountRequest.class));
 
@@ -295,12 +310,17 @@ class EmployeeImportIntegrationTest {
         assertEquals(0, jdbc.queryForObject(
                 "select count(*) from user_accounts where company_id = ? and role = 'EMPLOYEE' and email like '%@example.com'",
                 Integer.class, company.getId()));
+        assertEquals(outboxBefore, jdbc.queryForObject(
+                "select count(*) from account_token_outbox where status = 'PENDING'", Integer.class));
     }
 
     @Test
     void optionalProvisioningCreatesPendingAccountsWithoutExposingTokens() throws Exception {
         String csv = HEADER + code("A") + ",Asha,Verma,asha-" + suffix + "@example.com,,,,,2025-01-15\n";
         UUID importId = UUID.fromString(upload(admin, "people.csv", csv, HttpStatus.CREATED).get("id").asText());
+        int outboxBefore = jdbc.queryForObject(
+                "select count(*) from account_token_outbox where status = 'PENDING'", Integer.class);
+        doReturn(false).when(tokenDelivery).exposesDevelopmentToken();
 
         MvcResult result = mvc.perform(post("/api/v1/employees/imports/" + importId + "/confirm")
                         .header(HttpHeaders.AUTHORIZATION, bearer(admin))
@@ -318,6 +338,21 @@ class EmployeeImportIntegrationTest {
                 "select count(*) from user_accounts where company_id = ? and employee_id = ? and role = 'EMPLOYEE'"
                         + " and password_hash is null and activation_token_hash is not null", Integer.class,
                 company.getId(), created.getId()));
+        assertEquals(outboxBefore + 1, jdbc.queryForObject(
+                "select count(*) from account_token_outbox where status = 'PENDING'", Integer.class));
+    }
+
+    @Test
+    void errorReportNeutralizesSpreadsheetFormulaCells() throws Exception {
+        String csv = HEADER + code("A") + ",=1+1,Verma,not-an-email,,,,,2025-01-15\n";
+        UUID importId = UUID.fromString(upload(admin, "people.csv", csv, HttpStatus.CREATED).get("id").asText());
+
+        MvcResult report = mvc.perform(get("/api/v1/employees/imports/" + importId + "/error-report")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(admin)))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        assertTrue(report.getResponse().getContentAsString(StandardCharsets.UTF_8).contains(",'=1+1,"));
     }
 
     @Test
@@ -377,8 +412,76 @@ class EmployeeImportIntegrationTest {
                 .andExpect(status().isConflict());
         assertEquals("EXPIRED", jdbc.queryForObject("select status from employee_imports where id = ?", String.class,
                 importId));
+        assertTrue(jdbc.queryForObject("select rows is null from employee_imports where id = ?",
+                Boolean.class, importId));
         assertEquals(2, jdbc.queryForObject("select count(*) from employees where company_id = ?", Integer.class,
                 company.getId()));
+    }
+
+    @Test
+    void delayedRollbackOutcomeCannotOverwriteConcurrentSuccessfulConfirmation() throws Exception {
+        String csv = HEADER + code("A") + ",Asha,Verma,asha-" + suffix + "@example.com,,,,,2025-01-15\n";
+        UUID importId = UUID.fromString(upload(admin, "people.csv", csv, HttpStatus.CREATED).get("id").asText());
+        doReturn(false).when(tokenDelivery).exposesDevelopmentToken();
+        doThrow(new ApiException(HttpStatus.CONFLICT, "Temporary account provisioning failure"))
+                .doCallRealMethod()
+                .when(auth).createEmployeeAccount(eq(company.getId()), any(),
+                        any(CreateEmployeeAccountRequest.class));
+
+        CountDownLatch outcomeEntered = new CountDownLatch(1);
+        CountDownLatch releaseOutcome = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            outcomeEntered.countDown();
+            if (!releaseOutcome.await(30, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out waiting to release delayed import outcome");
+            }
+            return invocation.callRealMethod();
+        }).when(importRepository).fail(eq(importId), eq(company.getId()), eq(ImportStatus.REJECTED),
+                anyString(), any(Instant.class));
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<ImportView> delayedConfirmation = executor.submit(() ->
+                    service.confirm(company.getId(), current(admin), importId,
+                            new ConfirmRequest(ImportMode.ALL_OR_NOTHING, true)));
+            assertTrue(outcomeEntered.await(10, TimeUnit.SECONDS), "Expected the rolled-back outcome to pause");
+
+            ImportView completed = service.confirm(company.getId(), current(hr), importId,
+                    new ConfirmRequest(ImportMode.ALL_OR_NOTHING, true));
+            assertEquals(ImportStatus.COMPLETED, completed.status());
+            jdbc.update("update employee_imports set expires_at = ? where id = ?",
+                    Timestamp.from(Instant.now().minusSeconds(60)), importId);
+            importRepository.expirePending(Instant.now());
+
+            releaseOutcome.countDown();
+            assertEquals(ImportStatus.COMPLETED, delayedConfirmation.get(10, TimeUnit.SECONDS).status());
+        } finally {
+            releaseOutcome.countDown();
+            executor.shutdownNow();
+        }
+
+        assertEquals("COMPLETED", jdbc.queryForObject(
+                "select status from employee_imports where id = ? and company_id = ?", String.class,
+                importId, company.getId()));
+        assertEquals(3, jdbc.queryForObject("select count(*) from employees where company_id = ?", Integer.class,
+                company.getId()));
+    }
+
+    @Test
+    void outcomeUpdatesAreTenantScopedAndCannotReplaceTerminalStates() throws Exception {
+        String csv = HEADER + code("A") + ",Asha,Verma,asha-" + suffix + "@example.com,,,,,2025-01-15\n";
+        UUID importId = UUID.fromString(upload(admin, "people.csv", csv, HttpStatus.CREATED).get("id").asText());
+        Instant now = Instant.now();
+
+        assertEquals(0, importRepository.fail(importId, foreignCompany.getId(), ImportStatus.FAILED,
+                "wrong tenant", now));
+        assertEquals(1, importRepository.fail(importId, company.getId(), ImportStatus.FAILED,
+                "failed", now));
+        assertEquals(0, importRepository.fail(importId, company.getId(), ImportStatus.REJECTED,
+                "late rejection", now));
+        assertEquals("FAILED", jdbc.queryForObject(
+                "select status from employee_imports where id = ? and company_id = ?", String.class,
+                importId, company.getId()));
     }
 
     @Test
@@ -399,6 +502,10 @@ class EmployeeImportIntegrationTest {
                 .andExpect(jsonPath("$.data.file").value("The file is not a readable XLSX document"));
         mvc.perform(multipart("/api/v1/employees/imports")
                         .file(new MockMultipartFile("file", "big.csv", "text/csv", new byte[5000]))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(admin)))
+                .andExpect(status().isBadRequest());
+        mvc.perform(multipart("/api/v1/employees/imports")
+                        .file(new MockMultipartFile("file", "over-parser.csv", "text/csv", new byte[13_000]))
                         .header(HttpHeaders.AUTHORIZATION, bearer(admin)))
                 .andExpect(status().isPayloadTooLarge());
         mvc.perform(multipart("/api/v1/employees/imports")
@@ -469,6 +576,7 @@ class EmployeeImportIntegrationTest {
 
         mvc.perform(get("/api/v1/employees/imports/limits").header(HttpHeaders.AUTHORIZATION, bearer(hr)))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.maxFileBytes").value(8192))
                 .andExpect(jsonPath("$.data.maxRows").value(50))
                 .andExpect(jsonPath("$.data.columns[0].field").value("employeeCode"));
     }

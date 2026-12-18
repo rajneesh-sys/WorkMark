@@ -26,6 +26,7 @@ import com.workmark.employee.service.EmployeeAccessPolicy;
 import com.workmark.security.CurrentUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.web.servlet.MultipartProperties;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -62,6 +63,7 @@ public class EmployeeImportService {
     private static final int ADVISORY_LOCK_NAMESPACE = 0x454D5049; // "EMPI"
     private static final int MAX_PREVIEW_TRANSACTION_SECONDS = 60;
     private static final int MAX_COMMIT_TRANSACTION_SECONDS = 300;
+    private static final long MULTIPART_OVERHEAD_ALLOWANCE_BYTES = 64 * 1024;
 
     private final EmployeeImportParser parser;
     private final EmployeeImportValidator validator;
@@ -71,6 +73,7 @@ public class EmployeeImportService {
     private final EmployeeAccessPolicy accessPolicy;
     private final AuthService auth;
     private final EmployeeImportProperties properties;
+    private final MultipartProperties multipartProperties;
     private final EmployeeImportFiles files;
     private final JdbcTemplate jdbc;
     private final Clock clock;
@@ -81,7 +84,8 @@ public class EmployeeImportService {
     public EmployeeImportService(EmployeeImportParser parser, EmployeeImportValidator validator,
                                  EmployeeImportRepository imports, EmployeeRepository employees,
                                  DepartmentRepository departments, EmployeeAccessPolicy accessPolicy,
-                                 AuthService auth, EmployeeImportProperties properties, EmployeeImportFiles files,
+                                 AuthService auth, EmployeeImportProperties properties,
+                                 MultipartProperties multipartProperties, EmployeeImportFiles files,
                                  JdbcTemplate jdbc, Clock clock, PlatformTransactionManager transactionManager) {
         this.parser = parser;
         this.validator = validator;
@@ -91,6 +95,7 @@ public class EmployeeImportService {
         this.accessPolicy = accessPolicy;
         this.auth = auth;
         this.properties = properties;
+        this.multipartProperties = multipartProperties;
         this.files = files;
         this.jdbc = jdbc;
         this.clock = clock;
@@ -104,7 +109,16 @@ public class EmployeeImportService {
 
     public ImportLimits limits(UUID companyId, CurrentUser user) {
         accessPolicy.requireCompanyStaff(user, companyId);
-        return new ImportLimits(properties.getMaxFileBytes(), properties.getMaxRows(),
+        long effectiveFileLimit = properties.getMaxFileBytes();
+        long multipartFileLimit = multipartProperties.getMaxFileSize().toBytes();
+        long multipartRequestLimit = multipartProperties.getMaxRequestSize().toBytes();
+        if (multipartFileLimit > 0) effectiveFileLimit = Math.min(effectiveFileLimit, multipartFileLimit);
+        if (multipartRequestLimit > 0) {
+            long overhead = Math.min(MULTIPART_OVERHEAD_ALLOWANCE_BYTES,
+                    Math.max(1024, multipartRequestLimit / 16));
+            effectiveFileLimit = Math.min(effectiveFileLimit, Math.max(0, multipartRequestLimit - overhead));
+        }
+        return new ImportLimits((int) effectiveFileLimit, properties.getMaxRows(),
                 List.of(".csv", ".xlsx", ".xls"), ImportField.templateColumns());
     }
 
@@ -177,20 +191,29 @@ public class EmployeeImportService {
                     commit(companyId, user, importId, mode, provisionAccounts));
             return view(outcome, true);
         } catch (CommitRejected rejected) {
-            recordOutcome(importId, rejected.status, rejected.reason);
+            boolean recorded = recordOutcome(companyId, importId, rejected.status, rejected.reason);
+            ImportRecord current = imports.find(importId, companyId, true).orElseThrow(this::notFound);
+            if (!recorded && current.status() == ImportStatus.COMPLETED) {
+                return view(current, true);
+            }
             if (rejected.http != null) throw new ApiException(rejected.http, rejected.reason);
-            return view(imports.find(importId, companyId, true).orElseThrow(this::notFound), true);
+            return view(current, true);
         } catch (ApiException exception) {
             throw exception;
         } catch (RuntimeException exception) {
             if (isIntegrityViolation(exception)) {
                 // Another writer created a conflicting employee/account between re-validation and commit.
-                recordOutcome(importId, ImportStatus.REJECTED,
+                recordOutcome(companyId, importId, ImportStatus.REJECTED,
                         "Conflicting records were created concurrently; upload the file again to re-validate");
                 return view(imports.find(importId, companyId, true).orElseThrow(this::notFound), true);
             }
             log.error("Employee import {} failed for company {}", importId, companyId, exception);
-            recordOutcome(importId, ImportStatus.FAILED, "The import could not be completed");
+            boolean recorded = recordOutcome(companyId, importId, ImportStatus.FAILED,
+                    "The import could not be completed");
+            if (!recorded) {
+                ImportRecord current = imports.find(importId, companyId, true).orElseThrow(this::notFound);
+                if (current.status() == ImportStatus.COMPLETED) return view(current, true);
+            }
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "The import could not be completed");
         }
     }
@@ -212,7 +235,7 @@ public class EmployeeImportService {
         }
         // Serialize confirmations per tenant so two imports cannot interleave their duplicate checks.
         jdbc.queryForList("select pg_advisory_xact_lock(?, ?)", ADVISORY_LOCK_NAMESPACE, companyId.hashCode());
-        imports.markConfirming(importId, mode, provisionAccounts, now);
+        imports.markConfirming(importId, companyId, mode, provisionAccounts, now);
 
         List<ParsedRow> staged = record.rows().stream()
                 .map(row -> new ParsedRow(row.rowNumber(), toFields(row.values()), List.of()))
@@ -229,7 +252,7 @@ public class EmployeeImportService {
             List<ImportRow> rows = revalidated.rows().stream()
                     .map(row -> row.status() == RowStatus.VALID ? row.withStatus(RowStatus.SKIPPED) : row)
                     .toList();
-            imports.complete(importId, ImportStatus.REJECTED, summary, rows, reason, now);
+            imports.complete(importId, companyId, ImportStatus.REJECTED, summary, rows, reason, now);
             return imports.find(importId, companyId, true).orElseThrow(this::notFound);
         }
 
@@ -262,7 +285,7 @@ public class EmployeeImportService {
         }
         ImportSummary summary = withOutcome(revalidated.summary(), created.size(), skipped,
                 provisionAccounts ? provisioned : null);
-        imports.complete(importId, ImportStatus.COMPLETED, summary, rows, null, now);
+        imports.complete(importId, companyId, ImportStatus.COMPLETED, summary, rows, null, now);
         log.info("Employee import {} completed for company {}: {} created, {} skipped, {} accounts", importId,
                 companyId, created.size(), skipped, provisioned);
         return imports.find(importId, companyId, true).orElseThrow(this::notFound);
@@ -333,11 +356,14 @@ public class EmployeeImportService {
         return created;
     }
 
-    private void recordOutcome(UUID importId, ImportStatus status, String reason) {
+    private boolean recordOutcome(UUID companyId, UUID importId, ImportStatus status, String reason) {
         try {
-            outcomeTransaction.executeWithoutResult(tx -> imports.fail(importId, status, reason, clock.instant()));
+            Integer updated = outcomeTransaction.execute(tx ->
+                    imports.fail(importId, companyId, status, reason, clock.instant()));
+            return updated != null && updated > 0;
         } catch (RuntimeException exception) {
-            log.error("Unable to record outcome {} for employee import {}", status, importId);
+            log.error("Unable to record outcome {} for employee import {}", status, importId, exception);
+            return false;
         }
     }
 
