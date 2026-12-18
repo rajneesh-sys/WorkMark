@@ -43,14 +43,16 @@ public class AttendanceController {
         this.tenant = tenant;
     }
     @PostMapping("/check-in")
-    @Operation(summary = "Check in for the current company-local attendance date")
+    @Operation(summary = "Check in for the current company-local attendance date",
+            description = "Creates an IN_PROGRESS record until checkout.")
     @ResponseStatus(HttpStatus.CREATED)
     public ApiResponse<AttendanceView> checkIn(@Valid @RequestBody(required = false) AttendanceActionRequest request) {
         UUID employeeId = request == null ? null : request.employeeId();
         return ApiResponse.ok("Checked in", attendance.checkIn(tenant.companyId(), tenant.user(), employeeId));
     }
     @PostMapping("/check-out")
-    @Operation(summary = "Check out of the employee's currently open attendance")
+    @Operation(summary = "Check out of the employee's currently open attendance",
+            description = "PRESENT requires elapsed time strictly greater than three hours; otherwise ABSENT.")
     public ApiResponse<AttendanceView> checkOut(@Valid @RequestBody(required = false) AttendanceActionRequest request) {
         UUID employeeId = request == null ? null : request.employeeId();
         return ApiResponse.ok("Checked out", attendance.checkOut(tenant.companyId(), tenant.user(), employeeId));
@@ -91,7 +93,9 @@ public class AttendanceController {
 
     @PostMapping("/{id}/corrections")
     @PreAuthorize("hasAnyRole('COMPANY_ADMIN','HR')")
-    @Operation(summary = "Correct an attendance record with an immutable audit entry")
+    @Operation(summary = "Correct an attendance record with an immutable audit entry",
+            description = "Open records must be IN_PROGRESS. PRESENT requires more than three hours. "
+                    + "Completed records may instead be explicitly corrected to ABSENT, HALF_DAY, LATE or ON_LEAVE.")
     public ApiResponse<AttendanceView> correct(@PathVariable UUID id,
                                                @Valid @RequestBody AttendanceCorrectionRequest request) {
         return ApiResponse.ok("Attendance corrected",

@@ -37,7 +37,9 @@ public class ReportController {
     }
 
     @GetMapping("/attendance/summary")
-    @Operation(summary = "Recorded attendance grouped by day, month, or current department")
+    @Operation(summary = "Recorded attendance grouped by day, month, or current department",
+            description = "Includes inProgress, present, absent and other stored-status counts. "
+                    + "The attendanceStatus filter accepts IN_PROGRESS, PRESENT, ABSENT, HALF_DAY, LATE or ON_LEAVE.")
     public ApiResponse<ReportModels.PagedReport> attendanceSummary(@RequestParam MultiValueMap<String, String> params) {
         return ApiResponse.ok("Attendance summary", reports.report("attendance-summary", tenant.companyId(), tenant.user(), params));
     }

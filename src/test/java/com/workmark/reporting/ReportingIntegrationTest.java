@@ -911,6 +911,140 @@ class ReportingIntegrationTest {
     }
 
     @Test
+    void attendanceStatusFlowsThroughReportsExportsAndAuditedCorrections() throws Exception {
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                insert into attendance(id, company_id, employee_id, attendance_date, check_in_time, status,
+                    created_at, updated_at) values (?, ?, ?, date '2026-01-02',
+                    timestamptz '2026-01-02 08:00:00+00', 'IN_PROGRESS', now(), now())
+                """, id, company.getId(), manager.getId());
+        String token = bearer(admin);
+        mvc.perform(get("/api/v1/reporting/attendance/summary").header(HttpHeaders.AUTHORIZATION, token)
+                        .param("from", "2026-01-02").param("to", "2026-01-02").param("groupBy", "day")
+                        .param("employeeId", manager.getId().toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.page.content[0].inProgress").value(1))
+                .andExpect(jsonPath("$.data.page.content[0].present").value(0));
+        for (String format : new String[]{"csv", "xlsx"}) {
+            MockHttpServletResponse response = mvc.perform(get("/api/v1/reporting/exports/attendance-monthly")
+                            .header(HttpHeaders.AUTHORIZATION, token).param("format", format)
+                            .param("from", "2026-01-01").param("to", "2026-01-31")
+                            .param("employeeId", manager.getId().toString()))
+                    .andExpect(status().isOk()).andReturn().getResponse();
+            if (format.equals("csv")) {
+                org.junit.jupiter.api.Assertions.assertTrue(
+                        response.getContentAsString().contains("2026-01,1,1,0,0,0,0,0"));
+            } else {
+                try (var workbook = org.apache.poi.ss.usermodel.WorkbookFactory.create(
+                        new ByteArrayInputStream(response.getContentAsByteArray()))) {
+                    var sheet = workbook.getSheet("Report");
+                    boolean found = false;
+                    for (var row : sheet) {
+                        if (row.getCell(0) != null && row.getCell(0).getCellType()
+                                == org.apache.poi.ss.usermodel.CellType.STRING
+                                && row.getCell(0).getStringCellValue().equals("2026-01")) {
+                            assertEquals(1, (int) row.getCell(2).getNumericCellValue());
+                            assertEquals(0, (int) row.getCell(3).getNumericCellValue());
+                            found = true;
+                        }
+                    }
+                    org.junit.jupiter.api.Assertions.assertTrue(found);
+                }
+            }
+        }
+        String body = """
+                {"attendanceDate":"2026-01-02","checkInTime":"2026-01-02T08:00:00Z",
+                 "checkOutTime":"2026-01-02T11:00:00Z","status":"PRESENT","reason":"Correction"}
+                """;
+        mvc.perform(post("/api/v1/attendance/{id}/corrections", id).header(HttpHeaders.AUTHORIZATION, token)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/v1/attendance/{id}/corrections", id)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(employeeAccount))
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(body.replace("PRESENT", "ABSENT")))
+                .andExpect(status().isForbidden());
+        UUID foreignAttendance = jdbc.queryForObject("select id from attendance where employee_id = ?",
+                UUID.class, foreign.getId());
+        mvc.perform(post("/api/v1/attendance/{id}/corrections", foreignAttendance)
+                        .header(HttpHeaders.AUTHORIZATION, token)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(body.replace("PRESENT", "ABSENT")))
+                .andExpect(status().isNotFound());
+        assertEquals(0, jdbc.queryForObject(
+                "select count(*) from attendance_corrections where attendance_id = ?", Integer.class, id));
+        mvc.perform(post("/api/v1/attendance/{id}/corrections", id).header(HttpHeaders.AUTHORIZATION, bearer(hr))
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(body.replace("PRESENT", "HALF_DAY")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("HALF_DAY"))
+                .andExpect(jsonPath("$.data.totalWorkingMinutes").value(180));
+        assertEquals(1, jdbc.queryForObject("""
+                select count(*) from attendance_corrections where attendance_id = ?
+                and original_status = 'IN_PROGRESS' and corrected_status = 'HALF_DAY'
+                and corrected_by = ? and corrected_working_minutes = 180
+                """, Integer.class, id, hr.getId()));
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataAccessException.class,
+                () -> jdbc.update("update attendance_corrections set reason = 'changed' where attendance_id = ?", id));
+        mvc.perform(get("/api/v1/reporting/attendance/summary").header(HttpHeaders.AUTHORIZATION, token)
+                        .param("from", "2026-01-02").param("to", "2026-01-02").param("groupBy", "day")
+                        .param("employeeId", manager.getId().toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.page.content[0].inProgress").value(0))
+                .andExpect(jsonPath("$.data.page.content[0].halfDay").value(1));
+        for (String format : new String[]{"csv", "xlsx"}) {
+            MockHttpServletResponse response = mvc.perform(get("/api/v1/reporting/exports/attendance-records")
+                            .header(HttpHeaders.AUTHORIZATION, token).param("format", format)
+                            .param("from", "2026-01-02").param("to", "2026-01-02")
+                            .param("employeeId", manager.getId().toString()))
+                    .andExpect(status().isOk()).andReturn().getResponse();
+            if (format.equals("csv")) {
+                org.junit.jupiter.api.Assertions.assertTrue(response.getContentAsString().contains("HALF_DAY"));
+            } else {
+                try (var workbook = org.apache.poi.ss.usermodel.WorkbookFactory.create(
+                        new ByteArrayInputStream(response.getContentAsByteArray()))) {
+                    boolean found = false;
+                    for (var row : workbook.getSheet("Report")) {
+                        for (var cell : row) {
+                            if (cell.getCellType() == org.apache.poi.ss.usermodel.CellType.STRING
+                                    && cell.getStringCellValue().equals("HALF_DAY")) found = true;
+                        }
+                    }
+                    org.junit.jupiter.api.Assertions.assertTrue(found);
+                }
+            }
+        }
+    }
+
+    @Test
+    void concurrentCheckoutCommitsOnlyOnce() throws Exception {
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                insert into attendance(id, company_id, employee_id, attendance_date, check_in_time, status,
+                    created_at, updated_at) values (?, ?, ?, date '2026-01-02',
+                    timestamptz '2026-01-02 20:00:00+00', 'IN_PROGRESS', now(), now())
+                """, id, company.getId(), manager.getId());
+        CountDownLatch start = new CountDownLatch(1);
+        java.util.concurrent.Callable<Integer> checkout = () -> {
+            start.await();
+            return mvc.perform(post("/api/v1/attendance/check-out")
+                            .header(HttpHeaders.AUTHORIZATION, bearer(admin))
+                            .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                            .content("{\"employeeId\":\"" + manager.getId() + "\"}"))
+                    .andReturn().getResponse().getStatus();
+        };
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var first = executor.submit(checkout);
+            var second = executor.submit(checkout);
+            start.countDown();
+            var statuses = java.util.List.of(first.get(30, TimeUnit.SECONDS), second.get(30, TimeUnit.SECONDS));
+            assertEquals(1, statuses.stream().filter(code -> code == 200).count());
+            assertEquals(1, statuses.stream().filter(code -> code == 404 || code == 409).count());
+            assertEquals("PRESENT", jdbc.queryForObject("select status from attendance where id = ?", String.class, id));
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
     void allSupportedReportsExportAndSelfScopeRemainsRestricted() throws Exception {
         leave(report, "SICK", "2026-01-03", "2026-01-04", "2", "APPROVED");
         leave(report, "CASUAL", "2026-01-10", "2026-01-10", "1", "PENDING");

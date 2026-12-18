@@ -63,7 +63,7 @@ class PasswordResetMigrationSafetyTest {
         }
         Flyway upgrade = flyway(fixture.schema, null);
         upgrade.migrate();
-        assertEquals(MigrationVersion.fromVersion("19"), upgrade.info().current().getVersion());
+        assertEquals(MigrationVersion.fromVersion("20"), upgrade.info().current().getVersion());
         assertEquals(3, fixture.jdbc.queryForObject("SELECT count(*) FROM password_reset_request_queue", Integer.class));
         assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
                 () -> new TransactionTemplate(new DataSourceTransactionManager(fixture.dataSource))
@@ -74,6 +74,35 @@ class PasswordResetMigrationSafetyTest {
         assertEquals(0, fixture.jdbc.queryForObject(
                 "SELECT pending_count FROM password_reset_request_queue_state", Integer.class));
         assertEquals(3, fixture.jdbc.queryForObject("SELECT count(*) FROM password_reset_request_queue", Integer.class));
+    }
+
+    @Test
+    void attendanceStatusMigrationPreservesHistoricalRows() {
+        Fixture fixture = fixture();
+        flyway(fixture.schema, "19").migrate();
+        UUID company = UUID.randomUUID();
+        UUID employee = UUID.randomUUID();
+        UUID record = UUID.randomUUID();
+        fixture.jdbc.update("""
+                insert into companies(id, company_name, email, created_at, updated_at)
+                values (?, 'Company', 'company@example.test', now(), now())
+                """, company);
+        fixture.jdbc.update("""
+                insert into employees(id, company_id, employee_code, first_name, last_name, email,
+                    joining_date, created_at, updated_at)
+                values (?, ?, 'E1', 'A', 'B', 'employee@example.test', date '2025-01-01', now(), now())
+                """, employee, company);
+        fixture.jdbc.update("""
+                insert into attendance(id, company_id, employee_id, attendance_date, check_in_time, status,
+                    created_at, updated_at)
+                values (?, ?, ?, date '2026-01-01', timestamptz '2026-01-01 09:00:00+00', 'PRESENT', now(), now())
+                """, record, company, employee);
+        flyway(fixture.schema, null).migrate();
+        assertEquals("PRESENT", fixture.jdbc.queryForObject(
+                "select status from attendance where id = ?", String.class, record));
+        fixture.jdbc.update("update attendance set status = 'IN_PROGRESS' where id = ?", record);
+        assertEquals("IN_PROGRESS", fixture.jdbc.queryForObject(
+                "select status from attendance where id = ?", String.class, record));
     }
 
     @Test

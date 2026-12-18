@@ -12,6 +12,8 @@ import com.workmark.employee.entity.Employee;
 import com.workmark.employee.service.EmployeeAccessPolicy;
 import com.workmark.security.CurrentUser;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -84,6 +86,59 @@ class AttendanceServiceTest {
 
         assertEquals(employeeId, result.employeeId());
         assertEquals(today, result.attendanceDate());
+        assertEquals(AttendanceStatus.IN_PROGRESS, result.status());
+        assertNull(result.checkOutTime());
+        assertNull(result.totalWorkingMinutes());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0,ABSENT,0", "3600,ABSENT,60", "10799,ABSENT,179",
+            "10800,ABSENT,180", "10801,PRESENT,180", "28800,PRESENT,480"})
+    void checkoutUsesActualElapsedDuration(long seconds, AttendanceStatus expected, int minutes) {
+        Instant start = Instant.parse("2026-03-08T23:00:00Z");
+        Attendance record = new Attendance(UUID.randomUUID(), UUID.randomUUID(), LocalDate.of(2026, 3, 8), start);
+        assertEquals(AttendanceStatus.IN_PROGRESS, record.getStatus());
+        record.checkOut(start.plusSeconds(seconds));
+        assertEquals(expected, record.getStatus());
+        assertEquals(minutes, record.getTotalWorkingMinutes());
+        assertEquals(start, record.getCheckInTime());
+        assertEquals(start.plusSeconds(seconds), record.getCheckOutTime());
+        assertThrows(IllegalStateException.class, () -> record.checkOut(start.plusSeconds(seconds)));
+    }
+
+    @Test
+    void checkoutRejectsNegativeDurationWithoutChangingTheRecord() {
+        Instant start = Instant.parse("2026-03-08T23:00:00Z");
+        Attendance record = new Attendance(UUID.randomUUID(), UUID.randomUUID(), LocalDate.of(2026, 3, 8), start);
+        assertThrows(ApiException.class, () -> record.checkOut(start.minusNanos(1)));
+        assertEquals(AttendanceStatus.IN_PROGRESS, record.getStatus());
+        assertNull(record.getCheckOutTime());
+        assertNull(record.getTotalWorkingMinutes());
+    }
+
+    @Test
+    void correctionValidationPreservesAuthorizedExceptionsAndRejectsInvalidStatuses() {
+        Instant start = Instant.parse("2026-03-08T23:00:00Z");
+        Attendance record = new Attendance(UUID.randomUUID(), UUID.randomUUID(), LocalDate.of(2026, 3, 8), start);
+        for (AttendanceStatus status : new AttendanceStatus[]{AttendanceStatus.ABSENT, AttendanceStatus.HALF_DAY,
+                AttendanceStatus.LATE, AttendanceStatus.ON_LEAVE}) {
+            record.correct(LocalDate.of(2026, 3, 8), start, start.plusSeconds(60), status);
+            assertEquals(status, record.getStatus());
+        }
+        assertThrows(ApiException.class, () -> record.correct(LocalDate.of(2026, 3, 8), start,
+                start.plusSeconds(10800), AttendanceStatus.PRESENT));
+        assertThrows(ApiException.class, () -> record.correct(LocalDate.of(2026, 3, 8), start,
+                start.minusSeconds(1), AttendanceStatus.ABSENT));
+        assertThrows(ApiException.class, () -> record.correct(LocalDate.of(2026, 3, 8), start,
+                null, AttendanceStatus.ABSENT));
+        assertThrows(ApiException.class, () -> record.correct(LocalDate.of(2026, 3, 8), start,
+                start.plusSeconds(1), AttendanceStatus.IN_PROGRESS));
+        record.correct(LocalDate.of(2026, 3, 8), start, start.plusSeconds(10801), AttendanceStatus.PRESENT);
+        assertEquals(AttendanceStatus.PRESENT, record.getStatus());
+        record.correct(LocalDate.of(2026, 3, 8), start, start.plusSeconds(10800).plusNanos(1),
+                AttendanceStatus.PRESENT);
+        record.correct(LocalDate.of(2026, 3, 8), start, null, AttendanceStatus.IN_PROGRESS);
+        assertNull(record.getTotalWorkingMinutes());
     }
 
     @Test

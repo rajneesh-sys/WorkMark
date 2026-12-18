@@ -8,6 +8,7 @@ import com.workmark.attendance.dto.AttendanceView;
 import com.workmark.attendance.entity.Attendance;
 import com.workmark.attendance.entity.AttendanceCorrection;
 import com.workmark.attendance.entity.AttendanceStatus;
+import com.workmark.attendance.entity.AttendanceDurationRule;
 import com.workmark.attendance.repository.AttendanceCorrectionRepository;
 import com.workmark.attendance.repository.AttendanceRepository;
 import com.workmark.common.exception.ApiException;
@@ -142,6 +143,7 @@ public class AttendanceService {
         List<Attendance> entries = attendance.findAllByCompanyIdAndEmployeeIdAndAttendanceDateBetween(
                 companyId, employeeId, yearMonth.atDay(1), yearMonth.atEndOfMonth());
         return new AttendanceSummary(employeeId, year, month,
+                count(entries, AttendanceStatus.IN_PROGRESS),
                 count(entries, AttendanceStatus.PRESENT), count(entries, AttendanceStatus.ABSENT),
                 count(entries, AttendanceStatus.HALF_DAY), count(entries, AttendanceStatus.LATE),
                 count(entries, AttendanceStatus.ON_LEAVE),
@@ -158,11 +160,8 @@ public class AttendanceService {
         }
         Attendance record = attendance.findForUpdateByIdAndCompanyId(attendanceId, companyId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Attendance record not found"));
-        if (request.checkOutTime() != null && request.checkOutTime().isBefore(request.checkInTime())) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "Check-out cannot be before check-in");
-        }
-        Integer minutes = request.checkOutTime() == null ? null
-                : Math.toIntExact(java.time.Duration.between(request.checkInTime(), request.checkOutTime()).toMinutes());
+        AttendanceDurationRule.validateCorrection(request.checkInTime(), request.checkOutTime(), request.status());
+        Integer minutes = AttendanceDurationRule.workingMinutes(request.checkInTime(), request.checkOutTime());
         AttendanceCorrection.AttendanceCorrectionRequestValues values =
                 new AttendanceCorrection.AttendanceCorrectionRequestValues(request.attendanceDate(),
                         request.checkInTime(), request.checkOutTime(), minutes, request.status());

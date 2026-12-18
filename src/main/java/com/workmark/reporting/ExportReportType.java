@@ -13,7 +13,7 @@ enum ExportReportType {
     JOINING("joining-trend", List.of("month", "count")),
     ATTENDANCE("attendance-records", List.of("id", "employeeId", "employeeCode", "attendanceDate",
             "checkInTime", "checkOutTime", "totalWorkingMinutes", "status", "employmentStatus")),
-    ATTENDANCE_MONTHLY("attendance-monthly", List.of("key", "recordCount", "present", "absent", "halfDay",
+    ATTENDANCE_MONTHLY("attendance-monthly", List.of("key", "recordCount", "inProgress", "present", "absent", "halfDay",
             "late", "onLeave", "completedMinutes", "incompleteCount", "missingCheckoutCount")),
     LEAVE_REQUESTS("leave-requests", List.of("id", "employeeId", "employeeCode", "leaveType", "startDate",
             "endDate", "numberOfDays", "status", "employmentStatus")),

@@ -121,7 +121,8 @@ public class ReportingService {
                 sql = "select " + key + " as \"key\", "
                         + ("department".equals(group) ? "d.department_name" : "null::text") + " as \"departmentName\", "
                         + """
-                        count(*) as "recordCount", count(*) filter (where a.status = 'PRESENT') as "present",
+                        count(*) as "recordCount", count(*) filter (where a.status = 'IN_PROGRESS') as "inProgress",
+                        count(*) filter (where a.status = 'PRESENT') as "present",
                         count(*) filter (where a.status = 'ABSENT') as "absent",
                         count(*) filter (where a.status = 'HALF_DAY') as "halfDay",
                         count(*) filter (where a.status = 'LATE') as "late",
