@@ -3,6 +3,7 @@ package com.workmark.reporting;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVPrinter;
 import com.workmark.common.exception.ApiException;
+import com.workmark.common.util.SpreadsheetText;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.xssf.streaming.DeferredSXSSFWorkbook;
@@ -69,18 +70,7 @@ class ExportWriter {
     }
 
     private Object safe(Object value) {
-        if (value == null || value instanceof Number || value instanceof Boolean) return value;
-        String text = value.toString();
-        int index = 0;
-        while (index < text.length() && (Character.isWhitespace(text.charAt(index))
-                || Character.isSpaceChar(text.charAt(index)) || Character.isISOControl(text.charAt(index))
-                || Character.getType(text.charAt(index)) == Character.FORMAT)) index++;
-        if ((!text.isEmpty() && (Character.isISOControl(text.charAt(0))
-                || Character.getType(text.charAt(0)) == Character.FORMAT))
-                || (index < text.length() && "=+-@".indexOf(text.charAt(index)) >= 0)) {
-            return "'" + text;
-        }
-        return text;
+        return SpreadsheetText.safe(value);
     }
 
     private void excel(ExportReportType type, ExportBuffer output, Map<String, Object> info,

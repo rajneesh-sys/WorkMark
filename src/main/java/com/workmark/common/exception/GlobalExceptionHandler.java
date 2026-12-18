@@ -21,10 +21,34 @@ import java.util.Map;
 public class GlobalExceptionHandler {
     private static final Logger logger = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
+    @ExceptionHandler(ApiFieldException.class)
+    public ResponseEntity<ApiResponse<Map<String, String>>> handleApiFieldException(ApiFieldException exception) {
+        return ResponseEntity.status(exception.getStatus())
+                .body(new ApiResponse<>(false, exception.getMessage(), exception.getFieldErrors(),
+                        java.time.Instant.now()));
+    }
+
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<ApiResponse<Void>> handleApiException(ApiException exception) {
         return ResponseEntity.status(exception.getStatus())
                 .body(new ApiResponse<>(false, exception.getMessage(), null, java.time.Instant.now()));
+    }
+
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+    public ResponseEntity<ApiResponse<Map<String, String>>> handleUploadTooLarge(
+            org.springframework.web.multipart.MaxUploadSizeExceededException exception) {
+        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
+                .body(new ApiResponse<>(false, "Uploaded file is too large",
+                        Map.of("file", "The uploaded file exceeds the maximum accepted size"),
+                        java.time.Instant.now()));
+    }
+
+    @ExceptionHandler(org.springframework.web.multipart.support.MissingServletRequestPartException.class)
+    public ResponseEntity<ApiResponse<Map<String, String>>> handleMissingPart(
+            org.springframework.web.multipart.support.MissingServletRequestPartException exception) {
+        return ResponseEntity.badRequest()
+                .body(new ApiResponse<>(false, "Validation failed",
+                        Map.of("file", "A file is required"), java.time.Instant.now()));
     }
 
     @ExceptionHandler(AccessDeniedException.class)

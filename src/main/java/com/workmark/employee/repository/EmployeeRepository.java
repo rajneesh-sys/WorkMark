@@ -9,6 +9,8 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.data.jpa.repository.Lock;
 import jakarta.persistence.LockModeType;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -64,4 +66,10 @@ public interface EmployeeRepository extends JpaRepository<Employee, UUID> {
     boolean existsByCompanyIdAndEmailIgnoreCaseAndIdNot(UUID companyId, String email, UUID id);
     boolean existsByIdAndCompanyId(UUID id, UUID companyId);
     boolean existsByCompanyIdAndDepartmentId(UUID companyId, UUID departmentId);
+    @Query("select e from Employee e where e.companyId = :companyId and lower(e.employeeCode) in :codes")
+    List<Employee> findAllByCompanyIdAndEmployeeCodeLowerIn(@Param("companyId") UUID companyId,
+                                                            @Param("codes") Collection<String> codes);
+    @Query("select e from Employee e where e.companyId = :companyId and lower(e.email) in :emails")
+    List<Employee> findAllByCompanyIdAndEmailLowerIn(@Param("companyId") UUID companyId,
+                                                     @Param("emails") Collection<String> emails);
 }

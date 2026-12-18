@@ -1,0 +1,411 @@
+openapi: 3.0.3
+info:
+  title: WorkMark Employee Bulk Import API
+  version: "1.0"
+  description: >-
+    Bulk employee creation from CSV/XLSX/XLS uploads. All operations are
+    tenant-scoped to the authenticated company and restricted to the
+    COMPANY_ADMIN and HR roles. Row-level validation results are returned in the
+    response payload; file-level problems are returned as HTTP 400/413 with the
+    detail in `data.file`.
+servers:
+  - url: /api/v1
+tags:
+  - name: Employee imports
+security:
+  - bearerAuth: []
+paths:
+  /employees/imports/limits:
+    get:
+      tags: [Employee imports]
+      operationId: getEmployeeImportLimits
+      summary: Describe accepted formats, limits and template columns
+      x-required-roles: [COMPANY_ADMIN, HR]
+      responses:
+        "200":
+          description: Limits and template columns.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponseBase"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/ImportLimits"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /employees/imports/template:
+    get:
+      tags: [Employee imports]
+      operationId: downloadEmployeeImportTemplate
+      summary: Download the employee import template
+      description: >-
+        XLSX templates contain an Employees sheet, an Instructions sheet and a
+        Departments sheet listing the caller's active departments. CSV templates
+        contain the header row and one example row (code `EXAMPLE-001`), which is
+        rejected if uploaded.
+      x-required-roles: [COMPANY_ADMIN, HR]
+      parameters:
+        - name: format
+          in: query
+          schema: { type: string, enum: [csv, xlsx], default: xlsx }
+      responses:
+        "200":
+          description: Template file (`Content-Disposition: attachment`).
+          headers:
+            Content-Disposition: { schema: { type: string } }
+          content:
+            text/csv: { schema: { type: string, format: binary } }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /employees/imports:
+    post:
+      tags: [Employee imports]
+      operationId: uploadEmployeeImport
+      summary: Upload a file, validate every row and stage the import
+      description: >-
+        Parses the file without evaluating formulas or macros, validates each row
+        against the same rules as `POST /employees`, detects duplicates within the
+        file and against existing company records, resolves departments by name
+        and managers by employee code (existing employees or other rows), and
+        detects circular reporting lines. Nothing is written to `employees`; the
+        validated rows are staged for 24 hours.
+      x-required-roles: [COMPANY_ADMIN, HR]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: .csv, .xlsx or .xls (default limit 2 MiB / 1000 rows)
+      responses:
+        "201":
+          description: Validated and staged import including every row.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponseBase"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/ImportView"
+        "400":
+          description: >-
+            File could not be processed (unsupported type, content/extension
+            mismatch, malformed workbook, missing required columns, no data rows).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FileError" }
+        "413":
+          description: File exceeds the configured size or row limit.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FileError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    get:
+      tags: [Employee imports]
+      operationId: listEmployeeImports
+      summary: List previous imports for the company (audit history, newest first)
+      x-required-roles: [COMPANY_ADMIN, HR]
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200":
+          description: Page of import summaries without row detail.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponseBase"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/ImportPage"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /employees/imports/{importId}:
+    get:
+      tags: [Employee imports]
+      operationId: getEmployeeImport
+      summary: Get a staged or completed import including row-level results
+      x-required-roles: [COMPANY_ADMIN, HR]
+      parameters:
+        - $ref: "#/components/parameters/ImportId"
+      responses:
+        "200":
+          description: Import detail. A pending import past its expiry is reported as EXPIRED.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponseBase"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/ImportView"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /employees/imports/{importId}/confirm:
+    post:
+      tags: [Employee imports]
+      operationId: confirmEmployeeImport
+      summary: Re-validate the staged rows and create the employees atomically
+      description: >-
+        Runs inside a single transaction serialized per tenant. Rows are
+        re-validated against current data before anything is written. With the
+        default `ALL_OR_NOTHING` mode any failing row rejects the whole import; with
+        `VALID_ROWS_ONLY` the still-valid rows are inserted and the others are
+        skipped. Repeating the call for a COMPLETED import returns the original
+        result (idempotent). When `provisionAccounts` is true, a login account
+        requiring activation is created for every imported employee through the
+        existing provisioning flow; tokens are never returned.
+      x-required-roles: [COMPANY_ADMIN, HR]
+      parameters:
+        - $ref: "#/components/parameters/ImportId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConfirmRequest" }
+      responses:
+        "200":
+          description: >-
+            Outcome. `status` is COMPLETED when employees were created or REJECTED
+            when re-validation failed and nothing was written.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponseBase"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/ImportView"
+        "409":
+          description: The import is expired, rejected or failed and cannot be confirmed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+        "503":
+          description: Unexpected failure; nothing was written and the import is marked FAILED.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /employees/imports/{importId}/error-report:
+    get:
+      tags: [Employee imports]
+      operationId: downloadEmployeeImportErrorReport
+      summary: Download a CSV listing every row that was not imported
+      description: >-
+        Columns: Row, Status, Errors, then every template column. Values are
+        neutralized against spreadsheet formula injection.
+      x-required-roles: [COMPANY_ADMIN, HR]
+      parameters:
+        - $ref: "#/components/parameters/ImportId"
+      responses:
+        "200":
+          description: CSV report.
+          content:
+            text/csv: { schema: { type: string, format: binary } }
+        "410":
+          description: Row detail has been purged (expired or past retention).
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    ImportId:
+      name: importId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    BadRequest:
+      description: Invalid request.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+    Unauthorized:
+      description: Authentication is required.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+    Forbidden:
+      description: Caller is not COMPANY_ADMIN or HR of the company.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+    NotFound:
+      description: Import not found in the caller's company.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+  schemas:
+    ApiResponseBase:
+      type: object
+      required: [success, message, timestamp]
+      properties:
+        success: { type: boolean }
+        message: { type: string }
+        timestamp: { type: string, format: date-time }
+    ApiError:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseBase"
+        - type: object
+          properties:
+            data: { nullable: true }
+    FileError:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseBase"
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                file:
+                  type: string
+                  example: "Missing required columns: Last Name, Email, Joining Date"
+    ImportStatus:
+      type: string
+      enum: [PENDING_CONFIRMATION, COMPLETED, REJECTED, FAILED, EXPIRED]
+    ImportMode:
+      type: string
+      enum: [ALL_OR_NOTHING, VALID_ROWS_ONLY]
+    RowStatus:
+      type: string
+      enum: [VALID, INVALID, DUPLICATE, CREATED, SKIPPED]
+    RowError:
+      type: object
+      required: [code, message]
+      properties:
+        field:
+          type: string
+          nullable: true
+          description: Template field key (employeeCode, firstName, lastName, email, phone, department, designation, managerEmployeeCode, joiningDate)
+        code:
+          type: string
+          description: >-
+            One of REQUIRED, TOO_LONG, INVALID_EMAIL, INVALID_DATE, UNSAFE_VALUE,
+            EXAMPLE_ROW, DEPARTMENT_NOT_FOUND, MANAGER_NOT_FOUND, SELF_MANAGER,
+            MANAGER_CYCLE, MANAGER_ROW_INVALID, DUPLICATE_IN_FILE,
+            DUPLICATE_EXISTING, ACCOUNT_EMAIL_IN_USE, FORMULA_NOT_ALLOWED,
+            CELL_ERROR, VALUE_TOO_LONG
+        message: { type: string }
+    ImportRow:
+      type: object
+      required: [rowNumber, status, values, errors, warnings]
+      properties:
+        rowNumber:
+          type: integer
+          description: 1-based row number in the uploaded file (header is row 1)
+        status: { $ref: "#/components/schemas/RowStatus" }
+        values:
+          type: object
+          additionalProperties: { type: string }
+        errors:
+          type: array
+          items: { $ref: "#/components/schemas/RowError" }
+        warnings:
+          type: array
+          items: { $ref: "#/components/schemas/RowError" }
+        employeeId:
+          type: string
+          format: uuid
+          nullable: true
+    ImportSummary:
+      type: object
+      required: [totalRows, validRows, invalidRows, duplicateRows]
+      properties:
+        totalRows: { type: integer }
+        validRows: { type: integer }
+        invalidRows: { type: integer }
+        duplicateRows: { type: integer }
+        createdRows: { type: integer, nullable: true }
+        skippedRows: { type: integer, nullable: true }
+        accountsProvisioned: { type: integer, nullable: true }
+    ImportView:
+      type: object
+      required: [id, fileName, fileFormat, status, provisionAccounts, actorId, createdAt, expiresAt, summary, ignoredColumns]
+      properties:
+        id: { type: string, format: uuid }
+        fileName: { type: string }
+        fileFormat: { type: string, enum: [CSV, XLSX, XLS] }
+        status: { $ref: "#/components/schemas/ImportStatus" }
+        mode:
+          allOf: [{ $ref: "#/components/schemas/ImportMode" }]
+          nullable: true
+        provisionAccounts: { type: boolean }
+        actorId: { type: string, format: uuid }
+        actorEmail: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        completedAt: { type: string, format: date-time, nullable: true }
+        failureReason: { type: string, nullable: true }
+        summary: { $ref: "#/components/schemas/ImportSummary" }
+        ignoredColumns:
+          type: array
+          items: { type: string }
+        rows:
+          type: array
+          description: Omitted in history listings.
+          items: { $ref: "#/components/schemas/ImportRow" }
+    ImportPage:
+      type: object
+      properties:
+        content:
+          type: array
+          items: { $ref: "#/components/schemas/ImportView" }
+        pageNumber: { type: integer }
+        pageSize: { type: integer }
+        totalElements: { type: integer, format: int64 }
+        totalPages: { type: integer }
+        first: { type: boolean }
+        last: { type: boolean }
+    ConfirmRequest:
+      type: object
+      properties:
+        mode:
+          allOf: [{ $ref: "#/components/schemas/ImportMode" }]
+          default: ALL_OR_NOTHING
+        provisionAccounts:
+          type: boolean
+          default: false
+          description: Create login accounts (activation e-mail via the transactional outbox) for imported employees.
+    TemplateColumn:
+      type: object
+      properties:
+        field: { type: string }
+        header: { type: string }
+        required: { type: boolean }
+        description: { type: string }
+        example: { type: string }
+    ImportLimits:
+      type: object
+      properties:
+        maxFileBytes: { type: integer }
+        maxRows: { type: integer }
+        acceptedExtensions:
+          type: array
+          items: { type: string }
+        columns:
+          type: array
+          items: { $ref: "#/components/schemas/TemplateColumn" }
