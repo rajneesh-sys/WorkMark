@@ -10,6 +10,7 @@ import com.workmark.leave.dto.LeavePolicyRequest;
 import com.workmark.leave.entity.LeaveType;
 import com.workmark.leave.repository.LeaveBalanceEntryRepository;
 import com.workmark.leave.repository.LeavePolicyRepository;
+import com.workmark.leave.repository.LeavePolicyVersionRepository;
 import com.workmark.security.CurrentUser;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -26,18 +27,21 @@ import static org.mockito.Mockito.*;
 
 class LeaveLedgerServiceTest {
     private final LeavePolicyRepository policies = mock(LeavePolicyRepository.class);
+    private final LeavePolicyVersionRepository policyVersions = mock(LeavePolicyVersionRepository.class);
     private final LeaveBalanceEntryRepository entries = mock(LeaveBalanceEntryRepository.class);
     private final EmployeeRepository employees = mock(EmployeeRepository.class);
     private final EmployeeAccessPolicy accessPolicy = mock(EmployeeAccessPolicy.class);
     private final CompanyTimeZoneResolver timeZones = mock(CompanyTimeZoneResolver.class);
+    private final LeaveAccrualLedgerService accrualLedger = mock(LeaveAccrualLedgerService.class);
 
     @Test
     void rejectsCarryForwardExpiryUntilBalanceLotAccountingIsSupported() {
         UUID companyId = UUID.randomUUID();
         CurrentUser admin = new CurrentUser(UUID.randomUUID(), companyId, null,
                 "admin@example.com", "hash", UserRole.COMPANY_ADMIN, 0);
-        LeaveLedgerService service = new LeaveLedgerService(policies, entries, employees, accessPolicy,
-                timeZones, Clock.fixed(Instant.parse("2026-11-22T12:00:00Z"), ZoneOffset.UTC));
+        LeaveLedgerService service = new LeaveLedgerService(policies, policyVersions, entries, employees,
+                accessPolicy, timeZones, Clock.fixed(Instant.parse("2026-11-22T12:00:00Z"), ZoneOffset.UTC),
+                accrualLedger);
 
         ApiException error = assertThrows(ApiException.class, () -> service.setPolicy(companyId, admin,
                 LeaveType.CASUAL, new LeavePolicyRequest(BigDecimal.valueOf(20), BigDecimal.valueOf(5),

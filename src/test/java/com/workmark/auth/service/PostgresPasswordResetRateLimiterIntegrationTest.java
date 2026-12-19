@@ -1,5 +1,6 @@
 package com.workmark.auth.service;
 
+import com.workmark.testing.CloseTestContextAfterClass;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -39,6 +40,7 @@ import static org.mockito.Mockito.*;
         "app.auth.login-rate-limit.reset-max-tracked-keys=10000"
 })
 @Testcontainers
+@CloseTestContextAfterClass
 class PostgresPasswordResetRateLimiterIntegrationTest {
     private static final String SECRET = "reset-limiter-integration-secret-with-more-than-32-characters";
     private static final long PREVIOUS_GLOBAL_LOCK_KEY = 6288528922353146195L;

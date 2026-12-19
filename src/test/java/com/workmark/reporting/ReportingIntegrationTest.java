@@ -1,5 +1,6 @@
 package com.workmark.reporting;
 
+import com.workmark.testing.CloseTestContextAfterClass;
 import com.workmark.auth.entity.UserAccount;
 import com.workmark.auth.entity.UserRole;
 import com.workmark.auth.repository.UserAccountRepository;
@@ -13,7 +14,7 @@ import com.workmark.security.JwtService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -51,6 +52,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = "app.jwt.secret=reporting-integration-test-secret-more-than-32-characters")
 @AutoConfigureMockMvc
 @Testcontainers
+@CloseTestContextAfterClass
 class ReportingIntegrationTest {
     @TestConfiguration
     static class FixedClockConfiguration {

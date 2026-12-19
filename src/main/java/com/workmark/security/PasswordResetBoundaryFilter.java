@@ -1,6 +1,6 @@
 package com.workmark.security;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.workmark.auth.service.ClientIpResolver;
 import com.workmark.auth.service.PasswordResetRateLimiter;
 import com.workmark.common.response.ApiResponse;

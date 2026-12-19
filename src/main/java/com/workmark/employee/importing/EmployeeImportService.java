@@ -23,10 +23,11 @@ import com.workmark.employee.importing.EmployeeImportValidator.ResolvedRow;
 import com.workmark.employee.importing.ParsedImportFile.ParsedRow;
 import com.workmark.employee.repository.EmployeeRepository;
 import com.workmark.employee.service.EmployeeAccessPolicy;
+import com.workmark.employee.service.EmployeeEmploymentService;
 import com.workmark.security.CurrentUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.web.servlet.MultipartProperties;
+import org.springframework.boot.servlet.autoconfigure.MultipartProperties;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -71,6 +72,7 @@ public class EmployeeImportService {
     private final EmployeeRepository employees;
     private final DepartmentRepository departments;
     private final EmployeeAccessPolicy accessPolicy;
+    private final EmployeeEmploymentService employment;
     private final AuthService auth;
     private final EmployeeImportProperties properties;
     private final MultipartProperties multipartProperties;
@@ -84,6 +86,7 @@ public class EmployeeImportService {
     public EmployeeImportService(EmployeeImportParser parser, EmployeeImportValidator validator,
                                  EmployeeImportRepository imports, EmployeeRepository employees,
                                  DepartmentRepository departments, EmployeeAccessPolicy accessPolicy,
+                                 EmployeeEmploymentService employment,
                                  AuthService auth, EmployeeImportProperties properties,
                                  MultipartProperties multipartProperties, EmployeeImportFiles files,
                                  JdbcTemplate jdbc, Clock clock, PlatformTransactionManager transactionManager) {
@@ -93,6 +96,7 @@ public class EmployeeImportService {
         this.employees = employees;
         this.departments = departments;
         this.accessPolicy = accessPolicy;
+        this.employment = employment;
         this.auth = auth;
         this.properties = properties;
         this.multipartProperties = multipartProperties;
@@ -256,7 +260,7 @@ public class EmployeeImportService {
             return imports.find(importId, companyId, true).orElseThrow(this::notFound);
         }
 
-        Map<Integer, Employee> created = createEmployees(companyId, revalidated.resolved());
+        Map<Integer, Employee> created = createEmployees(companyId, user, importId, revalidated.resolved());
         int provisioned = 0;
         if (provisionAccounts) {
             for (Employee employee : created.values()) {
@@ -316,7 +320,8 @@ public class EmployeeImportService {
     }
 
     /** Inserts valid rows in dependency order so in-file managers receive their identifiers first. */
-    private Map<Integer, Employee> createEmployees(UUID companyId, Map<Integer, ResolvedRow> resolved) {
+    private Map<Integer, Employee> createEmployees(UUID companyId, CurrentUser user, UUID importId,
+                                                   Map<Integer, ResolvedRow> resolved) {
         Map<Integer, Integer> remaining = new HashMap<>();
         Map<Integer, List<Integer>> dependents = new HashMap<>();
         Deque<Integer> ready = new ArrayDeque<>();
@@ -353,6 +358,10 @@ public class EmployeeImportService {
             throw new IllegalStateException("Manager dependency graph could not be ordered");
         }
         employees.saveAllAndFlush(batch);
+        for (Employee employee : batch) {
+            employment.registerHire(employee, user.getId(),
+                    "Employee created through bulk import " + importId);
+        }
         return created;
     }
 

@@ -1,10 +1,11 @@
 package com.workmark.auth.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.workmark.testing.CloseTestContextAfterClass;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.MediaType;
@@ -50,6 +51,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @Testcontainers
 @ActiveProfiles("prod")
+@CloseTestContextAfterClass
 class PasswordResetBoundaryHttpIntegrationTest {
     private static final String REQUEST = "/api/v1/auth/password-reset/request";
     private static final String CONFIRM = "/api/v1/auth/password-reset/confirm";

@@ -7,5 +7,8 @@ public enum LeaveTransactionType {
     RESTORATION,
     MANUAL_ADJUSTMENT,
     CARRY_FORWARD,
-    EXPIRY
+    EXPIRY,
+    POLICY_ADJUSTMENT,
+    ELIGIBILITY_ADJUSTMENT,
+    REVERSAL
 }

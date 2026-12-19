@@ -29,13 +29,16 @@ public class EmployeeService {
     private final DepartmentRepository departments;
     private final UserAccountRepository users;
     private final EmployeeAccessPolicy accessPolicy;
+    private final EmployeeEmploymentService employment;
 
     public EmployeeService(EmployeeRepository employees, DepartmentRepository departments,
-                           UserAccountRepository users, EmployeeAccessPolicy accessPolicy) {
+                           UserAccountRepository users, EmployeeAccessPolicy accessPolicy,
+                           EmployeeEmploymentService employment) {
         this.employees = employees;
         this.departments = departments;
         this.users = users;
         this.accessPolicy = accessPolicy;
+        this.employment = employment;
     }
 
     @Transactional
@@ -46,9 +49,11 @@ public class EmployeeService {
                 || employees.existsByCompanyIdAndEmailIgnoreCase(companyId, request.email())) {
             throw new ApiException(HttpStatus.CONFLICT, "Employee code or email is already in use");
         }
-        return view(employees.save(new Employee(companyId, request.employeeCode(), request.firstName(),
+        Employee employee = employees.save(new Employee(companyId, request.employeeCode(), request.firstName(),
                 request.lastName(), request.email(), request.phone(), request.departmentId(),
-                request.managerId(), request.designation(), request.joiningDate())));
+                request.managerId(), request.designation(), request.joiningDate()));
+        employment.registerHire(employee, user.getId(), "Employee created by an authorized company staff member");
+        return view(employee);
     }
 
     @Transactional
@@ -59,6 +64,14 @@ public class EmployeeService {
         if (employees.existsByCompanyIdAndEmployeeCodeIgnoreCaseAndIdNot(companyId, request.employeeCode(), id)
                 || employees.existsByCompanyIdAndEmailIgnoreCaseAndIdNot(companyId, request.email(), id)) {
             throw new ApiException(HttpStatus.CONFLICT, "Employee code or email is already in use");
+        }
+        if (!employee.getJoiningDate().equals(request.joiningDate())) {
+            if (request.joiningDateChangeReason() == null || request.joiningDateChangeReason().isBlank()) {
+                throw new ApiException(HttpStatus.BAD_REQUEST,
+                        "A reason is required when correcting an employee joining date");
+            }
+            employment.correctJoiningDate(employee, request.joiningDate(), user.getId(),
+                    request.joiningDateChangeReason());
         }
         employee.update(request.employeeCode(), request.firstName(), request.lastName(), request.email(),
                 request.phone(), request.departmentId(), request.managerId(), request.designation(),
@@ -118,6 +131,8 @@ public class EmployeeService {
         accessPolicy.requireCompanyStaff(user, companyId);
         Employee employee = employees.findForUpdateByIdAndCompanyId(id, companyId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Employee not found"));
+        EmployeeStatus previousStatus = employee.getStatus();
+        employment.changeStatus(employee, previousStatus, status, user.getId());
         employee.setStatus(status);
         if (status == EmployeeStatus.INACTIVE) {
             for (UserAccount account : users.findAllForUpdateByCompanyIdAndEmployeeId(companyId, id)) {

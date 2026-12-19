@@ -9,6 +9,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.time.LocalDate;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -60,7 +61,7 @@ class MigrationTenantIntegrityTest {
                 .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
                 .schemas(schema).load();
         upgraded.migrate();
-        assertEquals(MigrationVersion.fromVersion("21"), upgraded.info().current().getVersion());
+        assertEquals(MigrationVersion.fromVersion("23"), upgraded.info().current().getVersion());
         UUID event = UUID.randomUUID();
         jdbc.update("""
                 insert into export_upgrade.report_export_audit_events(id, request_id, company_id, actor_id, actor_role,
@@ -155,5 +156,192 @@ class MigrationTenantIntegrityTest {
                         update leave_requests set approved_by = ?, status = 'APPROVED'
                         where id = ? and company_id = ?
                         """, userB, leaveA, companyA));
+    }
+
+    @Test
+    void v21UpgradePreservesLedgerAndBackfillsDisabledLeavePolicyVersion() {
+        String schema = "leave_policy_upgrade_" + UUID.randomUUID().toString().replace("-", "");
+        Flyway old = Flyway.configure()
+                .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+                .schemas(schema)
+                .target(MigrationVersion.fromVersion("21"))
+                .load();
+        old.migrate();
+
+        String jdbcUrl = POSTGRES.getJdbcUrl();
+        jdbcUrl += (jdbcUrl.contains("?") ? "&" : "?") + "currentSchema=" + schema;
+        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
+                jdbcUrl, POSTGRES.getUsername(), POSTGRES.getPassword()));
+
+        UUID company = UUID.randomUUID();
+        UUID employee = UUID.randomUUID();
+        UUID policy = UUID.randomUUID();
+        UUID unpaidPolicy = UUID.randomUUID();
+        UUID ledgerEntry = UUID.randomUUID();
+        UUID actor = UUID.randomUUID();
+        jdbc.update("""
+                insert into companies(id, company_name, email, status, time_zone_id, created_at, updated_at)
+                values (?, 'Leave Policy Company', ?, 'ACTIVE', 'UTC', now(), now())
+                """, company, company + "@example.test");
+        UUID otherCompany = UUID.randomUUID();
+        jdbc.update("""
+                insert into companies(id, company_name, email, status, time_zone_id, created_at, updated_at)
+                values (?, 'Other Leave Policy Company', ?, 'ACTIVE', 'UTC', now(), now())
+                """, otherCompany, otherCompany + "@example.test");
+        UUID department = UUID.randomUUID();
+        jdbc.update("""
+                insert into departments(id, company_id, department_name, status, created_at, updated_at)
+                values (?, ?, 'Company Department', 'ACTIVE', now(), now())
+                """, department, company);
+        UUID otherDepartment = UUID.randomUUID();
+        jdbc.update("""
+                insert into departments(id, company_id, department_name, status, created_at, updated_at)
+                values (?, ?, 'Other Department', 'ACTIVE', now(), now())
+                """, otherDepartment, otherCompany);
+        jdbc.update("""
+                insert into employees(id, company_id, employee_code, first_name, last_name, email,
+                                      joining_date, status, created_at, updated_at)
+                values (?, ?, 'E-1', 'Leave', 'Employee', ?, current_date, 'ACTIVE', now(), now())
+                """, employee, company, employee + "@example.test");
+        jdbc.update("""
+                insert into user_accounts(id, company_id, display_name, email, password_hash,
+                                          role, active, token_version, created_at, updated_at)
+                values (?, ?, 'HR', ?, 'hash', 'HR', true, 0, now(), now())
+                """, actor, company, actor + "@example.test");
+        jdbc.update("""
+                insert into leave_policies(id, company_id, leave_type, annual_allocation_days,
+                                           carry_forward_limit_days, carry_forward_expiry_months,
+                                           allow_negative_balance, active, created_at, updated_at)
+                values (?, ?, 'CASUAL', 24.00, 5.00, 12, false, true, now(), now())
+                """, policy, company);
+        jdbc.update("""
+                insert into leave_policies(id, company_id, leave_type, annual_allocation_days,
+                                           carry_forward_limit_days, carry_forward_expiry_months,
+                                           allow_negative_balance, active, created_at, updated_at)
+                values (?, ?, 'UNPAID', 8.00, 5.00, 12, false, true, now(), now())
+                """, unpaidPolicy, company);
+        jdbc.update("""
+                insert into leave_balance_entries(id, company_id, employee_id, leave_type, transaction_type,
+                                                  delta_days, reason, effective_at, created_at, updated_at)
+                values (?, ?, ?, 'CASUAL', 'ALLOCATION', 7.50, 'Existing manual credit',
+                        now(), now(), now())
+                """, ledgerEntry, company, employee);
+
+        Flyway upgraded = Flyway.configure()
+                .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+                .schemas(schema)
+                .load();
+        upgraded.migrate();
+
+        assertEquals(MigrationVersion.fromVersion("23"), upgraded.info().current().getVersion());
+        assertEquals(1, jdbc.queryForObject(
+                "select count(*) from leave_balance_entries where id = ? and delta_days = 7.50",
+                Integer.class, ledgerEntry));
+        assertEquals(24.00, jdbc.queryForObject(
+                "select annual_allocation_days from leave_policies where id = ?", Double.class, policy));
+        assertEquals(8.00, jdbc.queryForObject(
+                "select annual_allocation_days from leave_policies where id = ?", Double.class, unpaidPolicy));
+        UUID policyVersion = jdbc.queryForObject(
+                "select id from leave_policy_versions where leave_policy_id = ? and version = 1",
+                UUID.class, policy);
+        LocalDate effectiveFrom = jdbc.queryForObject(
+                "select effective_from from leave_policy_versions where id = ?", LocalDate.class, policyVersion);
+        assertEquals(24.00, jdbc.queryForObject(
+                "select annual_entitlement_days from leave_policy_versions where id = ?",
+                Double.class, policyVersion));
+        assertEquals(false, jdbc.queryForObject(
+                "select automatic_allocation_enabled from leave_policy_versions where id = ?",
+                Boolean.class, policyVersion));
+        assertEquals(12, jdbc.queryForObject(
+                "select carry_forward_expiry_months from leave_policy_versions where id = ?",
+                Integer.class, policyVersion));
+        UUID unpaidPolicyVersion = jdbc.queryForObject(
+                "select id from leave_policy_versions where leave_policy_id = ? and version = 1",
+                UUID.class, unpaidPolicy);
+        assertEquals(0.0, jdbc.queryForObject(
+                "select annual_entitlement_days from leave_policy_versions where id = ?",
+                Double.class, unpaidPolicyVersion));
+        assertEquals(0.0, jdbc.queryForObject(
+                "select carry_forward_limit_days from leave_policy_versions where id = ?",
+                Double.class, unpaidPolicyVersion));
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc.update("""
+                insert into leave_policy_versions(id, leave_policy_id, company_id, leave_type, version,
+                                                  annual_entitlement_days, effective_from)
+                values (?, ?, ?, 'UNPAID', 2, 1.00, ?)
+                """, UUID.randomUUID(), unpaidPolicy, company, effectiveFrom));
+        assertEquals(0, jdbc.queryForObject("select count(*) from employee_employment_periods", Integer.class));
+        assertEquals(0, jdbc.queryForObject("select count(*) from employee_employment_history", Integer.class));
+
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc.update("""
+                insert into leave_policy_versions(id, leave_policy_id, company_id, leave_type, version,
+                                                  annual_entitlement_days, effective_from)
+                values (?, ?, ?, 'CASUAL', 2, 10.00, ?)
+                """, UUID.randomUUID(), policy, company, effectiveFrom));
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc.update("""
+                update leave_policy_versions
+                set annual_entitlement_days = 30.00
+                where id = ?
+                """, policyVersion));
+
+        LocalDate nextVersionStart = effectiveFrom.plusDays(2);
+        jdbc.update("update leave_policy_versions set effective_to = ? where id = ?",
+                nextVersionStart.minusDays(1), policyVersion);
+        UUID departmentPolicyVersion = UUID.randomUUID();
+        jdbc.update("""
+                insert into leave_policy_versions(id, leave_policy_id, company_id, leave_type, version,
+                                                  annual_entitlement_days, effective_from,
+                                                  eligibility_scope, eligibility_finalized, active)
+                values (?, ?, ?, 'CASUAL', 2, 24.00, ?, 'DEPARTMENTS', false, false)
+                """, departmentPolicyVersion, policy, company, nextVersionStart);
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc.update("""
+                update leave_policy_versions set active = true where id = ?
+                """, departmentPolicyVersion));
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc.update("""
+                insert into leave_policy_version_departments(policy_version_id, company_id, department_id)
+                values (?, ?, ?)
+                """, departmentPolicyVersion, company, otherDepartment));
+        jdbc.update("""
+                insert into leave_policy_version_departments(policy_version_id, company_id, department_id)
+                values (?, ?, ?)
+                """, departmentPolicyVersion, company, department);
+        jdbc.update("""
+                update leave_policy_versions set eligibility_finalized = true where id = ?
+                """, departmentPolicyVersion);
+        jdbc.update("update leave_policy_versions set active = true where id = ?", departmentPolicyVersion);
+        assertEquals(true, jdbc.queryForObject(
+                "select active from leave_policy_versions where id = ?", Boolean.class, departmentPolicyVersion));
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc.update("""
+                insert into leave_policy_version_departments(policy_version_id, company_id, department_id)
+                values (?, ?, ?)
+                """, departmentPolicyVersion, company, UUID.randomUUID()));
+
+        UUID periodId = UUID.randomUUID();
+        jdbc.update("""
+                insert into employee_employment_periods(id, company_id, employee_id, effective_from,
+                                                        effective_to, recorded_by, reason, created_at, updated_at)
+                values (?, ?, ?, ?, ?, ?, 'Initial employment period', now(), now())
+                """, periodId, company, employee, LocalDate.of(2025, 1, 1), LocalDate.of(2025, 2, 1), actor);
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc.update("""
+                insert into employee_employment_periods(id, company_id, employee_id, effective_from,
+                                                        effective_to, recorded_by, reason, created_at, updated_at)
+                values (?, ?, ?, ?, ?, ?, 'Overlapping employment period', now(), now())
+                """, UUID.randomUUID(), company, employee, LocalDate.of(2025, 1, 31),
+                LocalDate.of(2025, 2, 15), actor));
+
+        UUID adjacentPeriod = UUID.randomUUID();
+        jdbc.update("""
+                insert into employee_employment_periods(id, company_id, employee_id, effective_from,
+                                                        effective_to, recorded_by, reason, created_at, updated_at)
+                values (?, ?, ?, ?, null, ?, 'Reactivation period', now(), now())
+                """, adjacentPeriod, company, employee, LocalDate.of(2025, 2, 1), actor);
+        UUID employmentEvent = UUID.randomUUID();
+        jdbc.update("""
+                insert into employee_employment_history(id, company_id, employee_id, event_type, effective_on,
+                                                        previous_status, new_status, actor_id, reason,
+                                                        created_at, updated_at)
+                values (?, ?, ?, 'HIRED', ?, null, 'ACTIVE', ?, 'Hire', now(), now())
+                """, employmentEvent, company, employee, LocalDate.of(2025, 1, 1), actor);
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc.update(
+                "delete from employee_employment_history where id = ?", employmentEvent));
     }
 }

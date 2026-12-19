@@ -10,7 +10,7 @@ import com.workmark.auth.service.AccountTokenDelivery;
 import com.workmark.auth.service.PasswordResetRateLimiter;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.test.context.ActiveProfiles;
@@ -83,6 +83,8 @@ class ProductionCorsIntegrationTest {
         mockMvc.perform(get("/api/v1/auth/me").secure(true))
                 .andExpect(status().isUnauthorized())
                 .andExpect(header().string("Content-Security-Policy", containsString("connect-src 'self'")))
+                .andExpect(header().string("Content-Security-Policy",
+                        containsString("script-src 'self'; style-src 'self';")))
                 .andExpect(header().string("Strict-Transport-Security", containsString("max-age=")))
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"))
                 .andExpect(header().string("X-Frame-Options", "DENY"))

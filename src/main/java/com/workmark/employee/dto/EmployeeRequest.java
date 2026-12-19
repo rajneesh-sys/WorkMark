@@ -17,4 +17,12 @@ public record EmployeeRequest(
         UUID departmentId,
         UUID managerId,
         @Size(max = 120) String designation,
-        @NotNull LocalDate joiningDate) {}
+        @NotNull LocalDate joiningDate,
+        @Size(max = 1000) String joiningDateChangeReason) {
+    public EmployeeRequest(String employeeCode, String firstName, String lastName, String email,
+                           String phone, UUID departmentId, UUID managerId, String designation,
+                           LocalDate joiningDate) {
+        this(employeeCode, firstName, lastName, email, phone, departmentId, managerId,
+                designation, joiningDate, null);
+    }
+}

@@ -1,5 +1,6 @@
 package com.workmark.holiday.repository;
 
+import com.workmark.testing.CloseTestContextAfterClass;
 import com.workmark.holiday.entity.*;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.*;
 })
 @Testcontainers
 @ActiveProfiles("prod")
+@CloseTestContextAfterClass
 public class HolidayCalendarRepositoryIntegrationTest {
 
     @Container

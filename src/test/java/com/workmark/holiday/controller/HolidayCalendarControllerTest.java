@@ -1,13 +1,14 @@
 package com.workmark.holiday.controller;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.workmark.testing.CloseTestContextAfterClass;
+import tools.jackson.databind.ObjectMapper;
 import com.workmark.holiday.dto.HolidayCalendarDTO;
 import com.workmark.holiday.dto.HolidayDTO;
 import com.workmark.holiday.service.HolidayCalendarService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
@@ -52,6 +53,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultHandlers.
 @AutoConfigureMockMvc
 @Testcontainers
 @ActiveProfiles("prod")
+@CloseTestContextAfterClass
 public class HolidayCalendarControllerTest {
 
     @Container

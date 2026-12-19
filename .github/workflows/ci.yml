@@ -47,7 +47,7 @@ jobs:
       - name: Build and run all unit and integration tests
         shell: bash
         env:
-          # Testcontainers 1.21.3 otherwise defaults to API 1.32, rejected by Docker 29.
+          # Testcontainers defaults to API 1.32, which Docker 29 rejects.
           JAVA_TOOL_OPTIONS: -Dapi.version=1.44
         run: |
           set -o pipefail
@@ -138,7 +138,7 @@ jobs:
           cache: gradle
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
-      - name: Scan runtime dependencies for known vulnerabilities
+      - name: Scan production and test runtime dependencies for known vulnerabilities
         env:
           NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
         run: |
@@ -159,7 +159,9 @@ jobs:
         if: always()
         with:
           name: dependency-check-report
-          path: build/reports/dependency-check-report.html
+          path: |
+            build/reports/dependency-check-report.html
+            build/reports/dependency-check-report.json
           if-no-files-found: warn
 
   publish:

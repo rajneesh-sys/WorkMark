@@ -1,6 +1,7 @@
 package com.workmark.auth.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.workmark.testing.CloseTestContextAfterClass;
+import tools.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -50,6 +51,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
         "app.auth.outbox.max-retry-delay=PT10S"
 })
 @Testcontainers
+@CloseTestContextAfterClass
 class PostgresAccountTokenOutboxIntegrationTest {
     private static final String TOKEN = "private-one-time-token-never-store-plaintext";
     private static final String KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
