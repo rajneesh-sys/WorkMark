@@ -40,9 +40,6 @@ management:
 springdoc:
   api-docs:
     enabled: ${SWAGGER_ENABLED:false}
-  swagger-ui:
-    enabled: ${SWAGGER_ENABLED:false}
-    path: /swagger-ui.html
 server:
   port: ${SERVER_PORT:8080}
 app:

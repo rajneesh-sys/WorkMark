@@ -1,7 +1,9 @@
 package com.workmark.company;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.workmark.testing.CloseTestContextAfterClass;
+import com.workmark.testing.PostgresTestDatabase;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.workmark.auth.bootstrap.SuperAdminBootstrapService;
 import com.workmark.auth.entity.UserRole;
 import com.workmark.auth.entity.UserAccount;
@@ -22,7 +24,7 @@ import com.workmark.leave.repository.LeaveRequestRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -32,9 +34,6 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -67,22 +66,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "app.bootstrap.super-admin.password=IntegrationSuperPassword123",
         "app.auth.outbox.encryption-key=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
         "app.api-docs.public=false",
-        "springdoc.api-docs.enabled=true",
-        "springdoc.swagger-ui.enabled=true"
+        "springdoc.api-docs.enabled=true"
 })
 @AutoConfigureMockMvc
-@Testcontainers
+@CloseTestContextAfterClass
 @org.junit.jupiter.api.TestMethodOrder(org.junit.jupiter.api.MethodOrderer.OrderAnnotation.class)
 class CompanyOnboardingIntegrationTest {
-    @Container
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine")
-            .withInitScript("postgres-test-init.sql");
-
     @DynamicPropertySource
     static void databaseProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
-        registry.add("spring.datasource.username", POSTGRES::getUsername);
-        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        PostgresTestDatabase.registerProperties(registry, CompanyOnboardingIntegrationTest.class);
     }
 
     @Autowired MockMvc mockMvc;
@@ -170,6 +162,14 @@ class CompanyOnboardingIntegrationTest {
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(get("/v3/api-docs").with(user("docs-reader").roles("HR")))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void interactiveSwaggerUiAssetsAreAbsentFromRuntimeClasspath() throws Exception {
+        var resources = new org.springframework.core.io.support.PathMatchingResourcePatternResolver(
+                getClass().getClassLoader())
+                .getResources("classpath*:/META-INF/resources/webjars/swagger-ui/**/*.js");
+        assertEquals(0, resources.length);
     }
 
     @Test

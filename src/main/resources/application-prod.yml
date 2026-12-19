@@ -32,8 +32,6 @@ logging:
 springdoc:
   api-docs:
     enabled: ${SWAGGER_ENABLED:false}
-  swagger-ui:
-    enabled: ${SWAGGER_ENABLED:false}
 app:
   auth:
     smtp-enabled: true

@@ -1,7 +1,7 @@
 package com.workmark.auth.service;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
@@ -19,7 +19,6 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
-import java.io.IOException;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -290,7 +289,7 @@ public class PostgresAccountTokenOutbox implements AccountTokenOutbox {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_LENGTH_BITS, nonce));
             return cipher.doFinal(plaintext);
-        } catch (GeneralSecurityException | JsonProcessingException exception) {
+        } catch (GeneralSecurityException | JacksonException exception) {
             throw new IllegalStateException("Unable to encrypt account token delivery payload", exception);
         }
     }
@@ -300,7 +299,7 @@ public class PostgresAccountTokenOutbox implements AccountTokenOutbox {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_LENGTH_BITS, nonce));
             return objectMapper.readValue(cipher.doFinal(ciphertext), payloadType);
-        } catch (GeneralSecurityException | IOException exception) {
+        } catch (GeneralSecurityException | JacksonException exception) {
             throw new IllegalStateException("Unable to decrypt account token delivery payload", exception);
         }
     }

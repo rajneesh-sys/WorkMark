@@ -12,9 +12,11 @@ import com.workmark.leave.dto.LeavePolicyRequest;
 import com.workmark.leave.dto.LeavePolicyView;
 import com.workmark.leave.entity.LeaveBalanceEntry;
 import com.workmark.leave.entity.LeavePolicy;
+import com.workmark.leave.entity.LeavePolicyVersion;
 import com.workmark.leave.entity.LeaveTransactionType;
 import com.workmark.leave.entity.LeaveType;
 import com.workmark.leave.repository.LeaveBalanceEntryRepository;
+import com.workmark.leave.repository.LeavePolicyVersionRepository;
 import com.workmark.leave.repository.LeavePolicyRepository;
 import com.workmark.security.CurrentUser;
 import com.workmark.company.service.CompanyTimeZoneResolver;
@@ -29,6 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.Year;
 import java.time.ZoneId;
 import java.util.Arrays;
@@ -42,21 +45,27 @@ public class LeaveLedgerService {
     private static final Set<String> ALLOWED_SORT_FIELDS =
             Set.of("effectiveAt", "transactionType", "leaveType", "deltaDays", "id");
     private final LeavePolicyRepository policies;
+    private final LeavePolicyVersionRepository policyVersions;
     private final LeaveBalanceEntryRepository entries;
     private final EmployeeRepository employees;
     private final EmployeeAccessPolicy accessPolicy;
     private final CompanyTimeZoneResolver timeZones;
     private final Clock clock;
+    private final LeaveAccrualLedgerService accrualLedger;
 
-    public LeaveLedgerService(LeavePolicyRepository policies, LeaveBalanceEntryRepository entries,
+    public LeaveLedgerService(LeavePolicyRepository policies, LeavePolicyVersionRepository policyVersions,
+                              LeaveBalanceEntryRepository entries,
                               EmployeeRepository employees, EmployeeAccessPolicy accessPolicy,
-                              CompanyTimeZoneResolver timeZones, Clock clock) {
+                              CompanyTimeZoneResolver timeZones, Clock clock,
+                              LeaveAccrualLedgerService accrualLedger) {
         this.policies = policies;
+        this.policyVersions = policyVersions;
         this.entries = entries;
         this.employees = employees;
         this.accessPolicy = accessPolicy;
         this.timeZones = timeZones;
         this.clock = clock;
+        this.accrualLedger = accrualLedger;
     }
 
     @Transactional
@@ -99,9 +108,10 @@ public class LeaveLedgerService {
         if (updatedBalance.signum() < 0 && !policy.isAllowNegativeBalance()) {
             throw new ApiException(HttpStatus.CONFLICT, "The transaction would create a negative leave balance");
         }
-        LeaveBalanceEntry entry = entries.save(new LeaveBalanceEntry(companyId, employee.getId(),
+        LeaveBalanceEntry entry = accrualLedger.postManualTransaction(companyId, employee.getId(),
                 request.leaveType(), request.transactionType(), request.deltaDays(), null, actor.getId(),
-                request.reason(), now, null));
+                request.reason(), effectivePolicyVersion(companyId, request.leaveType(), now),
+                policy.isAllowNegativeBalance());
         return entryView(entry);
     }
 
@@ -142,8 +152,9 @@ public class LeaveLedgerService {
         if (remaining.signum() < 0 && !policy.isAllowNegativeBalance()) {
             throw new ApiException(HttpStatus.CONFLICT, "Insufficient leave balance");
         }
-        entries.save(new LeaveBalanceEntry(companyId, employeeId, leaveType, LeaveTransactionType.CONSUMPTION,
-                days.negate(), requestId, actorId, reason, clock.instant(), null));
+        accrualLedger.postConsumption(companyId, employeeId, leaveType, days, requestId, actorId,
+                reason, effectivePolicyVersion(companyId, leaveType, clock.instant()),
+                policy.isAllowNegativeBalance());
     }
 
     @Transactional
@@ -155,8 +166,8 @@ public class LeaveLedgerService {
         if (entries.existsByLeaveRequestIdAndTransactionType(requestId, LeaveTransactionType.RESTORATION)) {
             throw new ApiException(HttpStatus.CONFLICT, "Leave balance was already restored for this request");
         }
-        entries.save(new LeaveBalanceEntry(companyId, employeeId, leaveType, LeaveTransactionType.RESTORATION,
-                days, requestId, actorId, reason, clock.instant(), null));
+        accrualLedger.postRestoration(companyId, employeeId, leaveType, days, requestId, actorId,
+                reason, effectivePolicyVersion(companyId, leaveType, clock.instant()));
     }
 
     private void validateManualTransaction(UUID companyId, LeaveBalanceTransactionRequest request,
@@ -169,9 +180,15 @@ public class LeaveLedgerService {
         if (delta.signum() == 0
                 || (type == LeaveTransactionType.EXPIRY && delta.signum() >= 0)
                 || (type != LeaveTransactionType.EXPIRY && type != LeaveTransactionType.MANUAL_ADJUSTMENT
+                    && type != LeaveTransactionType.POLICY_ADJUSTMENT
+                    && type != LeaveTransactionType.ELIGIBILITY_ADJUSTMENT
                     && delta.signum() <= 0)
                 || type == LeaveTransactionType.CONSUMPTION || type == LeaveTransactionType.RESTORATION) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Transaction type and signed delta are inconsistent");
+        }
+        if (type == LeaveTransactionType.CARRY_FORWARD || type == LeaveTransactionType.REVERSAL) {
+            throw new ApiException(HttpStatus.BAD_REQUEST,
+                    "Carry-forward and reversal transactions must use their audited ledger operations");
         }
         Instant now = clock.instant();
         ZoneId zone = timeZones.zoneFor(companyId);
@@ -196,6 +213,14 @@ public class LeaveLedgerService {
                 .filter(policy -> policy.getCarryForwardExpiryMonths() == 0)
                 .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT,
                         "An active leave policy must be configured before this leave type can be used"));
+    }
+
+    private LeavePolicyVersion effectivePolicyVersion(UUID companyId, LeaveType leaveType, Instant now) {
+        LocalDate localDate = now.atZone(timeZones.zoneFor(companyId)).toLocalDate();
+        return policyVersions.findEffective(companyId, leaveType, localDate).stream()
+                .filter(LeavePolicyVersion::isActive)
+                .filter(LeavePolicyVersion::isEligibilityFinalized)
+                .findFirst().orElse(null);
     }
 
     private BigDecimal balance(UUID companyId, UUID employeeId, LeaveType leaveType, Instant asOf) {

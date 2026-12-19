@@ -11,6 +11,7 @@ import org.hibernate.annotations.Immutable;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 @Entity
@@ -41,6 +42,18 @@ public class LeaveBalanceEntry extends AuditedEntity {
     private Instant effectiveAt;
     @Column(name = "expires_at", updatable = false)
     private Instant expiresAt;
+    @Column(name = "operation_id", updatable = false)
+    private UUID operationId;
+    @Column(name = "policy_version_id", updatable = false)
+    private UUID policyVersionId;
+    @Column(name = "policy_year_start", updatable = false)
+    private LocalDate policyYearStart;
+    @Column(name = "accrual_period_start", updatable = false)
+    private LocalDate accrualPeriodStart;
+    @Column(name = "accrual_period_end", updatable = false)
+    private LocalDate accrualPeriodEnd;
+    @Column(name = "related_entry_id", updatable = false)
+    private UUID relatedEntryId;
 
     protected LeaveBalanceEntry() {}
 
@@ -59,6 +72,28 @@ public class LeaveBalanceEntry extends AuditedEntity {
         this.reason = reason;
         this.effectiveAt = effectiveAt;
         this.expiresAt = expiresAt;
+        this.operationId = null;
+        this.policyVersionId = null;
+        this.policyYearStart = null;
+        this.accrualPeriodStart = null;
+        this.accrualPeriodEnd = null;
+        this.relatedEntryId = null;
+    }
+
+    public LeaveBalanceEntry(UUID companyId, UUID employeeId, LeaveType leaveType,
+                             LeaveTransactionType transactionType, BigDecimal deltaDays,
+                             UUID leaveRequestId, UUID actorId, String reason, Instant effectiveAt,
+                             Instant expiresAt, UUID operationId, UUID policyVersionId,
+                             LocalDate policyYearStart, LocalDate accrualPeriodStart, LocalDate accrualPeriodEnd,
+                             UUID relatedEntryId) {
+        this(companyId, employeeId, leaveType, transactionType, deltaDays, leaveRequestId, actorId,
+                reason, effectiveAt, expiresAt);
+        this.operationId = operationId;
+        this.policyVersionId = policyVersionId;
+        this.policyYearStart = policyYearStart;
+        this.accrualPeriodStart = accrualPeriodStart;
+        this.accrualPeriodEnd = accrualPeriodEnd;
+        this.relatedEntryId = relatedEntryId;
     }
 
     public UUID getId() { return id; }
@@ -72,4 +107,10 @@ public class LeaveBalanceEntry extends AuditedEntity {
     public String getReason() { return reason; }
     public Instant getEffectiveAt() { return effectiveAt; }
     public Instant getExpiresAt() { return expiresAt; }
+    public UUID getOperationId() { return operationId; }
+    public UUID getPolicyVersionId() { return policyVersionId; }
+    public LocalDate getPolicyYearStart() { return policyYearStart; }
+    public LocalDate getAccrualPeriodStart() { return accrualPeriodStart; }
+    public LocalDate getAccrualPeriodEnd() { return accrualPeriodEnd; }
+    public UUID getRelatedEntryId() { return relatedEntryId; }
 }

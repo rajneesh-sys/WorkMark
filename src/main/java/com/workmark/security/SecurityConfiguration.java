@@ -4,7 +4,7 @@ import com.workmark.auth.service.CustomUserDetailsService;
 import com.workmark.auth.service.ClientIpResolver;
 import com.workmark.auth.service.PasswordResetRateLimiter;
 import com.workmark.common.response.ApiResponse;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
@@ -137,7 +137,7 @@ public class SecurityConfiguration {
                                             PasswordResetRateLimiter passwordResetRateLimiter,
                                             ClientIpResolver clientIpResolver,
                                             CorsConfigurationSource corsConfigurationSource,
-                                            @Value("${app.api-docs.public:false}") boolean swaggerPublic)
+                                            @Value("${app.api-docs.public:false}") boolean apiDocsPublic)
             throws Exception {
         http.csrf(csrf -> csrf.disable())
                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
@@ -147,8 +147,8 @@ public class SecurityConfiguration {
                         .contentSecurityPolicy(csp -> csp.policyDirectives(
                                 "default-src 'self'; base-uri 'self'; object-src 'none'; "
                                         + "frame-ancestors 'none'; form-action 'self'; "
-                                        + "script-src 'self' 'unsafe-inline'; "
-                                        + "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                                        + "script-src 'self'; "
+                                        + "style-src 'self'; img-src 'self' data:; "
                                         + "font-src 'self' data:; connect-src 'self'"))
                         .addHeaderWriter(new StaticHeadersWriter("Permissions-Policy",
                                 "camera=(), microphone=(), geolocation=(), payment=(), usb=()"))
@@ -166,8 +166,8 @@ public class SecurityConfiguration {
                             "/actuator/health/**", "/actuator/info").permitAll();
                     auth.requestMatchers("/actuator/metrics", "/actuator/metrics/**")
                             .hasRole("SUPER_ADMIN");
-                    if (swaggerPublic) {
-                        auth.requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll();
+                    if (apiDocsPublic) {
+                        auth.requestMatchers("/v3/api-docs/**").permitAll();
                     }
                     auth.anyRequest().authenticated();
                 })

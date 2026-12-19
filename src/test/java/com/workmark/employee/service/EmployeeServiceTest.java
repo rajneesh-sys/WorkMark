@@ -35,6 +35,7 @@ class EmployeeServiceTest {
     @Mock EmployeeRepository employees;
     @Mock DepartmentRepository departments;
     @Mock UserAccountRepository users;
+    @Mock EmployeeEmploymentService employment;
 
     @Test
     void createEmployeeInTenant() {
@@ -201,6 +202,6 @@ class EmployeeServiceTest {
     }
 
     private EmployeeService service() {
-        return new EmployeeService(employees, departments, users, new EmployeeAccessPolicy(employees));
+        return new EmployeeService(employees, departments, users, new EmployeeAccessPolicy(employees), employment);
     }
 }

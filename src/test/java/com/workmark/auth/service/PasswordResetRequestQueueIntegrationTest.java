@@ -1,10 +1,12 @@
 package com.workmark.auth.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.workmark.testing.PostgresTestDatabase;
+import com.workmark.testing.CloseTestContextAfterClass;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -17,9 +19,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -48,18 +47,12 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
         "spring.datasource.hikari.data-source-properties.sslmode=disable"
 })
 @AutoConfigureMockMvc
-@Testcontainers
 @ActiveProfiles("prod")
+@CloseTestContextAfterClass
 class PasswordResetRequestQueueIntegrationTest {
-    @Container
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine")
-            .withInitScript("postgres-test-init.sql");
-
     @DynamicPropertySource
     static void databaseProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
-        registry.add("spring.datasource.username", POSTGRES::getUsername);
-        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        PostgresTestDatabase.registerProperties(registry, PasswordResetRequestQueueIntegrationTest.class);
     }
 
     @Autowired MockMvc mvc;

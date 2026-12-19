@@ -1,8 +1,8 @@
 package com.workmark.employee.importing;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import com.workmark.auth.entity.UserRole;
 import com.workmark.employee.dto.EmployeeImportDtos.ImportFileFormat;
 import com.workmark.employee.dto.EmployeeImportDtos.ImportMode;
@@ -172,7 +172,7 @@ public class EmployeeImportRepository {
     private String write(Object value) {
         try {
             return value == null ? null : json.writeValueAsString(value);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("Unable to serialize import rows", exception);
         }
     }
@@ -180,7 +180,7 @@ public class EmployeeImportRepository {
     private <T> T read(String text, TypeReference<T> type) {
         try {
             return text == null ? null : json.readValue(text, type);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("Unable to deserialize import rows", exception);
         }
     }

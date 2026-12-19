@@ -1,6 +1,8 @@
 package com.workmark.auth.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.workmark.testing.PostgresTestDatabase;
+import com.workmark.testing.CloseTestContextAfterClass;
+import tools.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -14,9 +16,6 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -49,20 +48,14 @@ import static org.mockito.Mockito.verifyNoInteractions;
         "app.auth.outbox.base-retry-delay=PT1S",
         "app.auth.outbox.max-retry-delay=PT10S"
 })
-@Testcontainers
+@CloseTestContextAfterClass
 class PostgresAccountTokenOutboxIntegrationTest {
     private static final String TOKEN = "private-one-time-token-never-store-plaintext";
     private static final String KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
 
-    @Container
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine")
-            .withInitScript("postgres-test-init.sql");
-
     @DynamicPropertySource
     static void databaseProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
-        registry.add("spring.datasource.username", POSTGRES::getUsername);
-        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        PostgresTestDatabase.registerProperties(registry, PostgresAccountTokenOutboxIntegrationTest.class);
     }
 
     @Autowired JdbcTemplate jdbc;

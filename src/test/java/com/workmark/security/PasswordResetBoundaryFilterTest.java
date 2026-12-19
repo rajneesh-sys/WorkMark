@@ -1,6 +1,6 @@
 package com.workmark.security;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.workmark.auth.service.ClientIpResolver;
 import com.workmark.auth.service.PasswordResetRateLimiter;
 import org.junit.jupiter.api.Test;
@@ -20,7 +20,7 @@ class PasswordResetBoundaryFilterTest {
         ClientIpResolver resolver = mock(ClientIpResolver.class);
         when(resolver.resolve(any())).thenReturn("192.0.2.1");
         when(limiter.tryAcquireConfirmation(anyString())).thenReturn(true);
-        ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+        ObjectMapper mapper = new ObjectMapper();
         PasswordResetBoundaryFilter filter = new PasswordResetBoundaryFilter(limiter, resolver, mapper);
         for (String path : new String[]{"/api/v1/auth/password-reset/request", "/api/v1/auth/password-reset/confirm"}) {
             MockHttpServletRequest request = new MockHttpServletRequest("POST", path) {
