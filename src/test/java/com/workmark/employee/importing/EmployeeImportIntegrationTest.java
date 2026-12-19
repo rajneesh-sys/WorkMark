@@ -19,8 +19,13 @@ import com.workmark.employee.dto.EmployeeImportDtos.ConfirmRequest;
 import com.workmark.employee.dto.EmployeeImportDtos.ImportMode;
 import com.workmark.employee.dto.EmployeeImportDtos.ImportStatus;
 import com.workmark.employee.dto.EmployeeImportDtos.ImportView;
+import com.workmark.employee.dto.EmployeeRequest;
 import com.workmark.employee.entity.Employee;
 import com.workmark.employee.repository.EmployeeRepository;
+import com.workmark.leave.entity.LeaveAccrualEligibilitySource;
+import com.workmark.leave.entity.LeaveAccrualEligibilityStatus;
+import com.workmark.leave.entity.LeaveType;
+import com.workmark.leave.repository.LeaveAccrualEligibilityRepository;
 import com.workmark.security.CurrentUser;
 import com.workmark.security.JwtService;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,6 +48,7 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -92,6 +98,7 @@ class EmployeeImportIntegrationTest {
     @Autowired CompanyRepository companies;
     @Autowired DepartmentRepository departments;
     @Autowired EmployeeRepository employees;
+    @Autowired LeaveAccrualEligibilityRepository accrualEligibility;
     @Autowired UserAccountRepository users;
     @Autowired JwtService jwt;
     @Autowired JdbcTemplate jdbc;
@@ -165,6 +172,14 @@ class EmployeeImportIntegrationTest {
         assertEquals("asha-" + suffix + "@example.com", a.getEmail());
         assertEquals(a.getId().toString(), result.get("rows").get(0).get("employeeId").asText());
         assertEquals(0, users.findAllByCompanyIdAndEmployeeIdAndActiveTrue(company.getId(), a.getId()).size());
+        for (Employee imported : List.of(a, b, c)) {
+            for (LeaveType leaveType : List.of(LeaveType.CASUAL, LeaveType.SICK, LeaveType.EARNED)) {
+                var gate = accrualEligibility.findByCompanyIdAndEmployeeIdAndLeaveType(
+                        company.getId(), imported.getId(), leaveType).orElseThrow();
+                assertEquals(LeaveAccrualEligibilityStatus.PENDING, gate.getStatus());
+                assertEquals(LeaveAccrualEligibilitySource.BULK_IMPORT, gate.getSource());
+            }
+        }
 
         // Repeating the confirmation is idempotent and does not create duplicates.
         JsonNode repeated = confirm(hr, importId, "{\"mode\":\"VALID_ROWS_ONLY\"}", HttpStatus.OK);
@@ -181,6 +196,33 @@ class EmployeeImportIntegrationTest {
                 .andExpect(jsonPath("$.data.content[0].rows").doesNotExist());
         assertEquals("COMPLETED", jdbc.queryForObject(
                 "select status from employee_imports where id = ?", String.class, importId));
+    }
+
+    @Test
+    void postCutoverIndividualHireIsVerifiedButHistoricalJoiningDateRemainsPending() throws Exception {
+        LocalDate today = LocalDate.now(ZoneId.of(company.getTimeZoneId()));
+        for (LocalDate joiningDate : List.of(today, today.minusDays(1))) {
+            String employeeCode = "HIRE-" + UUID.randomUUID().toString().substring(0, 8);
+            EmployeeRequest request = new EmployeeRequest(employeeCode, "Hire", "Test",
+                    employeeCode.toLowerCase() + "@example.com", null, null, null, null, joiningDate);
+
+            MvcResult result = mvc.perform(post("/api/v1/employees")
+                            .header(HttpHeaders.AUTHORIZATION, bearer(hr))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(json.writeValueAsString(request)))
+                    .andExpect(status().isCreated())
+                    .andReturn();
+            UUID employeeId = UUID.fromString(json.readTree(result.getResponse().getContentAsString())
+                    .get("data").get("id").asText());
+            LeaveAccrualEligibilityStatus expected = joiningDate.equals(today)
+                    ? LeaveAccrualEligibilityStatus.VERIFIED_NEW_HIRE
+                    : LeaveAccrualEligibilityStatus.PENDING;
+
+            for (LeaveType leaveType : List.of(LeaveType.CASUAL, LeaveType.SICK, LeaveType.EARNED)) {
+                assertEquals(expected, accrualEligibility.findByCompanyIdAndEmployeeIdAndLeaveType(
+                        company.getId(), employeeId, leaveType).orElseThrow().getStatus());
+            }
+        }
     }
 
     @Test

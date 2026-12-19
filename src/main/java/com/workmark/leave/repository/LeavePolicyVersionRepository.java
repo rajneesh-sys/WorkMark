@@ -12,8 +12,17 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface LeavePolicyVersionRepository extends JpaRepository<LeavePolicyVersion, UUID> {
+    Optional<LeavePolicyVersion> findByIdAndCompanyId(UUID id, UUID companyId);
+
     Optional<LeavePolicyVersion> findByCompanyIdAndLeaveTypeAndVersion(
             UUID companyId, LeaveType leaveType, int version);
+
+    @Query("""
+            select coalesce(max(policy.version), 0)
+            from LeavePolicyVersion policy
+            where policy.companyId = :companyId and policy.leaveType = :leaveType
+            """)
+    int findMaximumVersion(@Param("companyId") UUID companyId, @Param("leaveType") LeaveType leaveType);
 
     @Query("""
             select policy from LeavePolicyVersion policy

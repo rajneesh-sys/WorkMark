@@ -9,6 +9,7 @@ import com.workmark.employee.dto.EmployeeView;
 import com.workmark.employee.entity.Employee;
 import com.workmark.employee.entity.EmployeeStatus;
 import com.workmark.employee.repository.EmployeeRepository;
+import com.workmark.leave.service.LeaveAccrualEligibilityService;
 import com.workmark.security.CurrentUser;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -30,15 +31,18 @@ public class EmployeeService {
     private final UserAccountRepository users;
     private final EmployeeAccessPolicy accessPolicy;
     private final EmployeeEmploymentService employment;
+    private final LeaveAccrualEligibilityService accrualEligibility;
 
     public EmployeeService(EmployeeRepository employees, DepartmentRepository departments,
                            UserAccountRepository users, EmployeeAccessPolicy accessPolicy,
-                           EmployeeEmploymentService employment) {
+                           EmployeeEmploymentService employment,
+                           LeaveAccrualEligibilityService accrualEligibility) {
         this.employees = employees;
         this.departments = departments;
         this.users = users;
         this.accessPolicy = accessPolicy;
         this.employment = employment;
+        this.accrualEligibility = accrualEligibility;
     }
 
     @Transactional
@@ -53,13 +57,15 @@ public class EmployeeService {
                 request.lastName(), request.email(), request.phone(), request.departmentId(),
                 request.managerId(), request.designation(), request.joiningDate()));
         employment.registerHire(employee, user.getId(), "Employee created by an authorized company staff member");
+        accrualEligibility.registerIndividualHire(employee, user.getId());
         return view(employee);
     }
 
     @Transactional
     public EmployeeView update(UUID companyId, CurrentUser user, UUID id, EmployeeRequest request) {
         accessPolicy.requireCompanyStaff(user, companyId);
-        Employee employee = find(companyId, id);
+        Employee employee = employees.findForUpdateByIdAndCompanyId(id, companyId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Employee not found"));
         validateReferences(companyId, request, id);
         if (employees.existsByCompanyIdAndEmployeeCodeIgnoreCaseAndIdNot(companyId, request.employeeCode(), id)
                 || employees.existsByCompanyIdAndEmailIgnoreCaseAndIdNot(companyId, request.email(), id)) {
@@ -73,9 +79,22 @@ public class EmployeeService {
             employment.correctJoiningDate(employee, request.joiningDate(), user.getId(),
                     request.joiningDateChangeReason());
         }
+        boolean employeeStateChanged = !employee.getEmployeeCode().equals(request.employeeCode())
+                || !employee.getFirstName().equals(request.firstName())
+                || !employee.getLastName().equals(request.lastName())
+                || !employee.getEmail().equalsIgnoreCase(request.email())
+                || !java.util.Objects.equals(employee.getPhone(), request.phone())
+                || !java.util.Objects.equals(employee.getDepartmentId(), request.departmentId())
+                || !java.util.Objects.equals(employee.getManagerId(), request.managerId())
+                || !java.util.Objects.equals(employee.getDesignation(), request.designation())
+                || !employee.getJoiningDate().equals(request.joiningDate());
         employee.update(request.employeeCode(), request.firstName(), request.lastName(), request.email(),
                 request.phone(), request.departmentId(), request.managerId(), request.designation(),
                 request.joiningDate());
+        if (employeeStateChanged) {
+            accrualEligibility.invalidateForEmployeeChange(companyId, id, user.getId(),
+                    "Employee eligibility data changed; prior accrual reconciliation must be reviewed again");
+        }
         return view(employee);
     }
 
@@ -134,6 +153,10 @@ public class EmployeeService {
         EmployeeStatus previousStatus = employee.getStatus();
         employment.changeStatus(employee, previousStatus, status, user.getId());
         employee.setStatus(status);
+        if (previousStatus != status) {
+            accrualEligibility.invalidateForEmployeeChange(companyId, id, user.getId(),
+                    "Employment status changed; prior accrual reconciliation must be reviewed again");
+        }
         if (status == EmployeeStatus.INACTIVE) {
             for (UserAccount account : users.findAllForUpdateByCompanyIdAndEmployeeId(companyId, id)) {
                 account.deactivate();
@@ -165,10 +188,6 @@ public class EmployeeService {
         }
     }
 
-    private Employee find(UUID companyId, UUID id) {
-        return employees.findByIdAndCompanyId(id, companyId)
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Employee not found"));
-    }
     private EmployeeView view(Employee e) {
         return new EmployeeView(e.getId(), e.getCompanyId(), e.getEmployeeCode(), e.getFirstName(),
                 e.getLastName(), e.getEmail(), e.getPhone(), e.getDepartmentId(), e.getManagerId(),

@@ -81,6 +81,19 @@ public class LeavePolicyVersion extends AuditedEntity {
     @Column(name = "maximum_balance_days", precision = 8, scale = 2, updatable = false)
     private BigDecimal maximumBalanceDays;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "excess_entitlement_treatment", nullable = false, length = 16, updatable = false)
+    private LeaveExcessEntitlementTreatment excessEntitlementTreatment;
+
+    @Column(name = "forfeiture_approval_reference", length = 1000, updatable = false)
+    private String forfeitureApprovalReference;
+
+    @Column(name = "negative_balance_floor_days", precision = 8, scale = 2, updatable = false)
+    private BigDecimal negativeBalanceFloorDays;
+
+    @Column(name = "negative_balance_recovery_terms", length = 1000, updatable = false)
+    private String negativeBalanceRecoveryTerms;
+
     @Column(name = "carry_forward_limit_days", nullable = false, precision = 7, scale = 2, updatable = false)
     private BigDecimal carryForwardLimitDays;
 
@@ -126,6 +139,30 @@ public class LeavePolicyVersion extends AuditedEntity {
                               boolean allowNegativeBalance, boolean accrueDuringPaidLeave,
                               boolean accrueDuringUnpaidLeave, LeaveEligibilityScope eligibilityScope,
                               boolean automaticAllocationEnabled, boolean active, UUID createdBy) {
+        this(leavePolicyId, companyId, leaveType, version, annualEntitlementDays, accrualFrequency,
+                creditMethod, prorateOnJoining, policyYearType, policyYearStartMonth, policyYearStartDay,
+                effectiveFrom, effectiveTo, joiningDateRule, probationPeriodDays, waitingPeriodDays,
+                roundingMode, roundingScale, maximumBalanceDays, carryForwardLimitDays,
+                carryForwardExpiryMonths, allowNegativeBalance, accrueDuringPaidLeave,
+                accrueDuringUnpaidLeave, eligibilityScope, LeaveExcessEntitlementTreatment.UNSPECIFIED,
+                null, null, null, automaticAllocationEnabled, active, createdBy);
+    }
+
+    public LeavePolicyVersion(UUID leavePolicyId, UUID companyId, LeaveType leaveType, int version,
+                              BigDecimal annualEntitlementDays, LeaveAccrualFrequency accrualFrequency,
+                              LeaveCreditMethod creditMethod, boolean prorateOnJoining,
+                              LeavePolicyYearType policyYearType, int policyYearStartMonth,
+                              int policyYearStartDay, LocalDate effectiveFrom, LocalDate effectiveTo,
+                              LeaveJoiningDateRule joiningDateRule, Integer probationPeriodDays,
+                              Integer waitingPeriodDays, LeavePolicyRoundingMode roundingMode,
+                              int roundingScale, BigDecimal maximumBalanceDays,
+                              BigDecimal carryForwardLimitDays, int carryForwardExpiryMonths,
+                              boolean allowNegativeBalance, boolean accrueDuringPaidLeave,
+                              boolean accrueDuringUnpaidLeave, LeaveEligibilityScope eligibilityScope,
+                              LeaveExcessEntitlementTreatment excessEntitlementTreatment,
+                              String forfeitureApprovalReference, BigDecimal negativeBalanceFloorDays,
+                              String negativeBalanceRecoveryTerms, boolean automaticAllocationEnabled,
+                              boolean active, UUID createdBy) {
         this.id = UUID.randomUUID();
         this.leavePolicyId = leavePolicyId;
         this.companyId = companyId;
@@ -146,6 +183,10 @@ public class LeavePolicyVersion extends AuditedEntity {
         this.roundingMode = roundingMode;
         this.roundingScale = roundingScale;
         this.maximumBalanceDays = maximumBalanceDays;
+        this.excessEntitlementTreatment = excessEntitlementTreatment;
+        this.forfeitureApprovalReference = normalize(forfeitureApprovalReference);
+        this.negativeBalanceFloorDays = negativeBalanceFloorDays;
+        this.negativeBalanceRecoveryTerms = normalize(negativeBalanceRecoveryTerms);
         this.carryForwardLimitDays = carryForwardLimitDays;
         this.carryForwardExpiryMonths = carryForwardExpiryMonths;
         this.allowNegativeBalance = allowNegativeBalance;
@@ -172,15 +213,16 @@ public class LeavePolicyVersion extends AuditedEntity {
         if (!eligibilityFinalized || active) {
             throw new IllegalStateException("Policy version cannot be activated in its current state");
         }
+        validateCreditControls();
         active = true;
     }
 
     public void enableAutomaticAllocation() {
-        if (eligibilityScope != LeaveEligibilityScope.DEPARTMENTS
-                || !eligibilityFinalized || !active || automaticAllocationEnabled
+        if (!eligibilityFinalized || !active || automaticAllocationEnabled
                 || leaveType == LeaveType.UNPAID) {
             throw new IllegalStateException("Automatic allocation cannot be enabled in the current policy state");
         }
+        validateCreditControls();
         automaticAllocationEnabled = true;
     }
 
@@ -211,6 +253,12 @@ public class LeavePolicyVersion extends AuditedEntity {
     public LeavePolicyRoundingMode getRoundingMode() { return roundingMode; }
     public int getRoundingScale() { return roundingScale; }
     public BigDecimal getMaximumBalanceDays() { return maximumBalanceDays; }
+    public LeaveExcessEntitlementTreatment getExcessEntitlementTreatment() {
+        return excessEntitlementTreatment;
+    }
+    public String getForfeitureApprovalReference() { return forfeitureApprovalReference; }
+    public BigDecimal getNegativeBalanceFloorDays() { return negativeBalanceFloorDays; }
+    public String getNegativeBalanceRecoveryTerms() { return negativeBalanceRecoveryTerms; }
     public BigDecimal getCarryForwardLimitDays() { return carryForwardLimitDays; }
     public int getCarryForwardExpiryMonths() { return carryForwardExpiryMonths; }
     public boolean isAllowNegativeBalance() { return allowNegativeBalance; }
@@ -221,4 +269,27 @@ public class LeavePolicyVersion extends AuditedEntity {
     public boolean isAutomaticAllocationEnabled() { return automaticAllocationEnabled; }
     public boolean isActive() { return active; }
     public UUID getCreatedBy() { return createdBy; }
+
+    private void validateCreditControls() {
+        if (maximumBalanceDays != null) {
+            if (excessEntitlementTreatment == LeaveExcessEntitlementTreatment.DEFERRED) {
+                throw new IllegalStateException("Deferred entitlement is not supported for automatic allocation");
+            }
+            if (excessEntitlementTreatment != LeaveExcessEntitlementTreatment.FORFEIT
+                    || forfeitureApprovalReference == null) {
+                throw new IllegalStateException(
+                        "A maximum balance requires an approved forfeiture rule or supported deferral");
+            }
+        }
+        if (allowNegativeBalance
+                && (negativeBalanceFloorDays == null || negativeBalanceFloorDays.signum() >= 0
+                    || negativeBalanceRecoveryTerms == null)) {
+            throw new IllegalStateException(
+                    "Negative balances require a numeric floor and employee-visible recovery terms");
+        }
+    }
+
+    private static String normalize(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
 }

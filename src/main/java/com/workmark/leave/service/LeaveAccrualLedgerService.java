@@ -11,6 +11,7 @@ import com.workmark.employee.repository.EmployeeRepository;
 import com.workmark.leave.entity.LeaveBalanceEntry;
 import com.workmark.leave.entity.LeaveBalanceOperation;
 import com.workmark.leave.entity.LeaveBalanceOperationType;
+import com.workmark.leave.entity.LeaveAccrualEligibilityStatus;
 import com.workmark.leave.entity.LeavePolicyVersion;
 import com.workmark.leave.entity.LeaveTransactionType;
 import com.workmark.leave.entity.LeaveType;
@@ -49,6 +50,7 @@ public class LeaveAccrualLedgerService {
     private final CompanyTimeZoneResolver timeZones;
     private final Clock clock;
     private final JdbcTemplate jdbc;
+    private final LeaveAccrualEligibilityService accrualEligibility;
 
     public LeaveAccrualLedgerService(EmployeeRepository employees,
                                      EmployeeEmploymentEventRepository employmentEvents,
@@ -56,7 +58,8 @@ public class LeaveAccrualLedgerService {
                                      LeavePolicyVersionRepository policies,
                                      LeaveBalanceEntryRepository entries,
                                      LeaveBalanceOperationRepository operations,
-                                     CompanyTimeZoneResolver timeZones, Clock clock, JdbcTemplate jdbc) {
+                                     CompanyTimeZoneResolver timeZones, Clock clock, JdbcTemplate jdbc,
+                                     LeaveAccrualEligibilityService accrualEligibility) {
         this.employees = employees;
         this.employmentEvents = employmentEvents;
         this.employmentPeriods = employmentPeriods;
@@ -66,6 +69,7 @@ public class LeaveAccrualLedgerService {
         this.timeZones = timeZones;
         this.clock = clock;
         this.jdbc = jdbc;
+        this.accrualEligibility = accrualEligibility;
     }
 
     @Transactional
@@ -130,7 +134,8 @@ public class LeaveAccrualLedgerService {
                                                     LeaveTransactionType transactionType, BigDecimal deltaDays,
                                                     UUID leaveRequestId, UUID actorId, String reason,
                                                     LeavePolicyVersion policyVersion,
-                                                    boolean allowNegativeBalance) {
+                                                    boolean allowNegativeBalance,
+                                                    BigDecimal negativeBalanceFloorDays) {
         if (leaveType == LeaveType.UNPAID) {
             throw conflict("Unpaid leave does not use a paid balance ledger");
         }
@@ -139,7 +144,8 @@ public class LeaveAccrualLedgerService {
         }
         Employee employee = lockEmployee(companyId, employeeId);
         BigDecimal currentBalance = balance(companyId, employeeId, leaveType, clock.instant());
-        validateNegativeBalance(currentBalance.add(deltaDays), allowNegativeBalance);
+        validateNegativeBalance(currentBalance.add(deltaDays), allowNegativeBalance,
+                negativeBalanceFloorDays);
         BigDecimal posted = deltaDays.signum() > 0 && policyVersion != null
                 ? capCredit(companyId, employeeId, policyVersion, deltaDays, clock.instant()) : deltaDays;
         if (posted.compareTo(deltaDays) != 0) {
@@ -156,6 +162,8 @@ public class LeaveAccrualLedgerService {
                 transactionType, key, policyVersion == null ? null : policyVersion.getId(),
                 null, null, null, BigDecimal.ZERO.setScale(2), deltaDays, posted, null, actorId,
                 reason, clock.instant()).orElse(null);
+        accrualEligibility.invalidateForEmployeeChange(companyId, employee.getId(), actorId,
+                "A manual leave balance transaction requires renewed entitlement reconciliation");
         if (posted.signum() > 0) {
             applyDebtOffsets(companyId, employeeId, leaveType, entry, currentBalance, clock.instant());
         } else if (posted.signum() < 0) {
@@ -173,10 +181,12 @@ public class LeaveAccrualLedgerService {
     public LeaveBalanceEntry postConsumption(UUID companyId, UUID employeeId, LeaveType leaveType,
                                              BigDecimal days, UUID requestId, UUID actorId, String reason,
                                              LeavePolicyVersion policyVersion,
-                                             boolean allowNegativeBalance) {
+                                             boolean allowNegativeBalance,
+                                             BigDecimal negativeBalanceFloorDays) {
         Employee employee = lockEmployee(companyId, employeeId);
         BigDecimal currentBalance = balance(companyId, employeeId, leaveType, clock.instant());
-        validateNegativeBalance(currentBalance.subtract(days), allowNegativeBalance);
+        validateNegativeBalance(currentBalance.subtract(days), allowNegativeBalance,
+                negativeBalanceFloorDays);
         String key = "leave-request:" + requestId + ":CONSUMPTION";
         LeaveBalanceEntry entry = record(companyId, employee.getId(), leaveType,
                 LeaveBalanceOperationType.CONSUMPTION, LeaveTransactionType.CONSUMPTION, key,
@@ -599,6 +609,7 @@ public class LeaveAccrualLedgerService {
 
     private void validateNewEmployeeAutomaticEligibility(UUID companyId, Employee employee, LeaveType leaveType) {
         if (employee.getStatus() != EmployeeStatus.ACTIVE
+                || !isAccrualEnrolled(companyId, employee.getId(), leaveType)
                 || !employmentEvents.existsByCompanyIdAndEmployeeIdAndEventType(
                         companyId, employee.getId(), EmploymentEventType.HIRED)
                 || employmentPeriods.findAllByCompanyIdAndEmployeeIdOrderByEffectiveFromAsc(
@@ -609,6 +620,12 @@ public class LeaveAccrualLedgerService {
                         List.of(LeaveBalanceOperationType.MANUAL_ADJUSTMENT))) {
             throw conflict("Automatic credit is blocked until employment and historical balances are reconciled");
         }
+    }
+
+    private boolean isAccrualEnrolled(UUID companyId, UUID employeeId, LeaveType leaveType) {
+        LeaveAccrualEligibilityStatus status = accrualEligibility.status(companyId, employeeId, leaveType);
+        return status == LeaveAccrualEligibilityStatus.VERIFIED_NEW_HIRE
+                || status == LeaveAccrualEligibilityStatus.RECONCILED;
     }
 
     private BigDecimal capCredit(UUID companyId, UUID employeeId, LeavePolicyVersion policy,
@@ -623,12 +640,17 @@ public class LeaveAccrualLedgerService {
 
     private void validateNegativeBalance(UUID companyId, LeaveType leaveType, LeavePolicyVersion policy,
                                          BigDecimal updatedBalance) {
-        validateNegativeBalance(updatedBalance, policy != null && policy.isAllowNegativeBalance());
+        validateNegativeBalance(updatedBalance, policy != null && policy.isAllowNegativeBalance(),
+                policy == null ? null : policy.getNegativeBalanceFloorDays());
     }
 
-    private void validateNegativeBalance(BigDecimal updatedBalance, boolean allowNegativeBalance) {
-        if (updatedBalance.signum() < 0 && !allowNegativeBalance) {
-            throw conflict("The transaction would create a negative leave balance");
+    private void validateNegativeBalance(BigDecimal updatedBalance, boolean allowNegativeBalance,
+                                         BigDecimal negativeBalanceFloorDays) {
+        BigDecimal floor = allowNegativeBalance ? negativeBalanceFloorDays : BigDecimal.ZERO;
+        if (floor == null || updatedBalance.compareTo(floor) < 0) {
+            throw conflict(updatedBalance.signum() < 0
+                    ? "The transaction exceeds the configured negative leave balance floor"
+                    : "The transaction would create an invalid leave balance");
         }
     }
 
