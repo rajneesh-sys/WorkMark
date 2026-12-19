@@ -116,7 +116,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: test-reports
+          name: test-reports-postgres-${{ matrix.postgres-version }}
           path: |
             build/reports/tests/
             build/test-results/test/

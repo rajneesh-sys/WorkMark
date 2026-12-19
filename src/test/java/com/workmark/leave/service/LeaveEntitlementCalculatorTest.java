@@ -109,6 +109,23 @@ class LeaveEntitlementCalculatorTest {
     }
 
     @Test
+    void customPolicyYearUsesConfiguredMonthAndClampedDay() {
+        LeavePolicyVersion aprilPolicy = policy(LeaveType.EARNED, "24", LeaveAccrualFrequency.MONTHLY,
+                LeaveCreditMethod.PERIODIC, LocalDate.of(2025, 4, 15), null, true,
+                LeaveJoiningDateRule.PRORATE, null, null, null, 2, LeavePolicyYearType.CUSTOM, 4, 15);
+        LeavePolicyVersion leapPolicy = policy(LeaveType.EARNED, "24", LeaveAccrualFrequency.MONTHLY,
+                LeaveCreditMethod.PERIODIC, LocalDate.of(2024, 2, 29), null, true,
+                LeaveJoiningDateRule.PRORATE, null, null, null, 2, LeavePolicyYearType.CUSTOM, 2, 29);
+
+        assertEquals(LocalDate.of(2025, 4, 15),
+                LeavePolicyCalendar.yearContaining(aprilPolicy, LocalDate.of(2025, 5, 1)).start());
+        assertEquals(LocalDate.of(2024, 2, 29),
+                LeavePolicyCalendar.yearContaining(leapPolicy, LocalDate.of(2024, 3, 1)).start());
+        assertEquals(LocalDate.of(2025, 2, 27),
+                LeavePolicyCalendar.yearContaining(leapPolicy, LocalDate.of(2024, 3, 1)).end());
+    }
+
+    @Test
     void customPolicyYearAndPartialPeriodUseRealCalendarDays() {
         LeavePolicyVersion policy = policy(LeaveType.EARNED, "24", LeaveAccrualFrequency.MONTHLY,
                 LeaveCreditMethod.PERIODIC, LocalDate.of(2025, 4, 1), null, true,
@@ -216,6 +233,37 @@ class LeaveEntitlementCalculatorTest {
 
         assertEquals(28, result.eligibleDays());
         assertEquals(new BigDecimal("1.84"), result.creditDueDays());
+    }
+
+    @Test
+    void disablingJoiningProrationDoesNotSkipPeriodicAccrualWindow() {
+        LeavePolicyVersion policy = policy(LeaveType.CASUAL, "24", LeaveAccrualFrequency.MONTHLY,
+                LeaveCreditMethod.PERIODIC, JANUARY_FIRST, null, false,
+                LeaveJoiningDateRule.NO_PRORATION, null, null, null, 2,
+                LeavePolicyYearType.CALENDAR, 1, 1);
+        AccrualPeriod january = period(JANUARY_FIRST, LocalDate.of(2025, 1, 31));
+
+        Calculation result = calculate(policy, JANUARY_FIRST, List.of(interval(JANUARY_FIRST, null)),
+                year(JANUARY_FIRST, DECEMBER_THIRTY_FIRST), january, january.end(), "0", "0");
+
+        assertEquals(31, result.eligibleDays());
+        assertEquals(new BigDecimal("2.04"), result.creditDueDays());
+    }
+
+    @Test
+    void noJoiningProrationDoesNotAccruePeriodsBeforeMidmonthHire() {
+        LeavePolicyVersion policy = policy(LeaveType.CASUAL, "24", LeaveAccrualFrequency.MONTHLY,
+                LeaveCreditMethod.PERIODIC, JANUARY_FIRST, null, false,
+                LeaveJoiningDateRule.NO_PRORATION, null, null, null, 2,
+                LeavePolicyYearType.CALENDAR, 1, 1);
+        LocalDate joining = LocalDate.of(2025, 7, 16);
+        AccrualPeriod july = period(LocalDate.of(2025, 7, 1), LocalDate.of(2025, 7, 31));
+
+        Calculation result = calculate(policy, joining, List.of(interval(joining, null)),
+                year(JANUARY_FIRST, DECEMBER_THIRTY_FIRST), july, july.end(), "0", "0");
+
+        assertEquals(31, result.eligibleDays());
+        assertEquals(new BigDecimal("2.04"), result.creditDueDays());
     }
 
     @Test

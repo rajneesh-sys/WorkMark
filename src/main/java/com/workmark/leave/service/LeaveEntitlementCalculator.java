@@ -106,32 +106,45 @@ public final class LeaveEntitlementCalculator {
         }
         long days = 0;
         LocalDate firstEmploymentStart = intervals.get(0).start();
-        LocalDate initialEligibleStart = max(firstEmploymentStart, joiningDate,
-                joiningDate.plusDays(Math.max(value(policy.getProbationPeriodDays()),
-                        value(policy.getWaitingPeriodDays()))));
+        int eligibilityDelayDays = Math.max(value(policy.getProbationPeriodDays()),
+                value(policy.getWaitingPeriodDays()));
+        LocalDate postWaitingStart = joiningDate.plusDays(eligibilityDelayDays);
+        LocalDate noProrationEligibilityStart = eligibilityDelayDays > 0 ? postWaitingStart : start;
+        boolean noProrationOnJoin = !policy.isProrateOnJoining()
+                || policy.getJoiningDateRule() == LeaveJoiningDateRule.NO_PRORATION;
+        LocalDate initialEligibleStart = max(firstEmploymentStart, joiningDate, postWaitingStart);
         if (policy.getJoiningDateRule() == LeaveJoiningDateRule.NEXT_ACCRUAL_PERIOD) {
             initialEligibleStart = LeavePolicyCalendar.nextPeriodStart(policy, year, initialEligibleStart);
         }
-        boolean noProrationOnJoin = !policy.isProrateOnJoining()
-                || policy.getJoiningDateRule() == LeaveJoiningDateRule.NO_PRORATION;
+        LocalDate initialAccrualStart = initialEligibleStart;
+        if (noProrationOnJoin) {
+            if (policy.getCreditMethod() == com.workmark.leave.entity.LeaveCreditMethod.PERIODIC) {
+                LocalDate eligibleStartForPeriod = initialEligibleStart;
+                LocalDate firstPeriodStart = LeavePolicyCalendar.periods(policy, year).stream()
+                        .filter(period -> !eligibleStartForPeriod.isBefore(period.start())
+                                && !eligibleStartForPeriod.isAfter(period.end()))
+                        .map(LeavePolicyCalendar.AccrualPeriod::start)
+                        .findFirst()
+                        .orElse(year.end().plusDays(1));
+                initialAccrualStart = max(start, firstPeriodStart, noProrationEligibilityStart);
+            } else {
+                initialAccrualStart = max(start, noProrationEligibilityStart);
+            }
+        }
         for (int i = 0; i < intervals.size(); i++) {
             EmploymentInterval interval = intervals.get(i);
             if (interval.start().isAfter(asOfDate)) {
                 continue;
             }
-            LocalDate intervalStart = max(start, interval.start());
-            if (i == 0) {
+            LocalDate intervalStart = i == 0 && noProrationOnJoin
+                    ? initialAccrualStart
+                    : max(start, interval.start());
+            if (i == 0 && !noProrationOnJoin) {
                 intervalStart = max(intervalStart, initialEligibleStart);
             }
             LocalDate intervalEnd = min(endExclusive, interval.endExclusive());
             if (!intervalEnd.isAfter(intervalStart)) {
                 continue;
-            }
-            if (i == 0) {
-                if (noProrationOnJoin) {
-                    days += year.dayCount();
-                    continue;
-                }
             }
             days += intervalEnd.toEpochDay() - intervalStart.toEpochDay();
         }

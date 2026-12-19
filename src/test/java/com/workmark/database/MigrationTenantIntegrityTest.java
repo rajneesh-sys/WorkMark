@@ -1,9 +1,11 @@
 package com.workmark.database;
 
 import com.workmark.testing.PostgresTestDatabase;
+import com.workmark.testing.PostgresTestDatabaseCleanupExtension;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
@@ -15,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@ExtendWith(PostgresTestDatabaseCleanupExtension.class)
 class MigrationTenantIntegrityTest {
     private static final PostgresTestDatabase.Database POSTGRES =
             PostgresTestDatabase.forClass(MigrationTenantIntegrityTest.class);
@@ -57,7 +60,7 @@ class MigrationTenantIntegrityTest {
                 .dataSource(POSTGRES.jdbcUrl(), POSTGRES.username(), POSTGRES.password())
                 .schemas(schema).load();
         upgraded.migrate();
-        assertEquals(MigrationVersion.fromVersion("23"), upgraded.info().current().getVersion());
+        assertEquals(MigrationVersion.fromVersion("24"), upgraded.info().current().getVersion());
         UUID event = UUID.randomUUID();
         jdbc.update("""
                 insert into export_upgrade.report_export_audit_events(id, request_id, company_id, actor_id, actor_role,
@@ -229,7 +232,7 @@ class MigrationTenantIntegrityTest {
                 .load();
         upgraded.migrate();
 
-        assertEquals(MigrationVersion.fromVersion("23"), upgraded.info().current().getVersion());
+        assertEquals(MigrationVersion.fromVersion("24"), upgraded.info().current().getVersion());
         assertEquals(1, jdbc.queryForObject(
                 "select count(*) from leave_balance_entries where id = ? and delta_days = 7.50",
                 Integer.class, ledgerEntry));
@@ -293,6 +296,9 @@ class MigrationTenantIntegrityTest {
                 update leave_policy_versions set active = true where id = ?
                 """, departmentPolicyVersion));
         assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc.update("""
+                update leave_policy_versions set automatic_allocation_enabled = true where id = ?
+                """, departmentPolicyVersion));
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc.update("""
                 insert into leave_policy_version_departments(policy_version_id, company_id, department_id)
                 values (?, ?, ?)
                 """, departmentPolicyVersion, company, otherDepartment));
@@ -304,8 +310,23 @@ class MigrationTenantIntegrityTest {
                 update leave_policy_versions set eligibility_finalized = true where id = ?
                 """, departmentPolicyVersion);
         jdbc.update("update leave_policy_versions set active = true where id = ?", departmentPolicyVersion);
+        jdbc.update("""
+                update leave_policy_versions set automatic_allocation_enabled = true where id = ?
+                """, departmentPolicyVersion);
+        assertEquals(true, jdbc.queryForObject(
+                "select automatic_allocation_enabled from leave_policy_versions where id = ?",
+                Boolean.class, departmentPolicyVersion));
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc.update("""
+                update leave_policy_versions set automatic_allocation_enabled = false where id = ?
+                """, departmentPolicyVersion));
         assertEquals(true, jdbc.queryForObject(
                 "select active from leave_policy_versions where id = ?", Boolean.class, departmentPolicyVersion));
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc.update("""
+                insert into employee_employment_history(
+                    id, company_id, employee_id, event_type, effective_on, previous_status, new_status,
+                    actor_id, reason, created_at, updated_at)
+                values (?, ?, ?, 'HIRED', ?, null, null, ?, 'Invalid hire status', now(), now())
+                """, UUID.randomUUID(), company, employee, LocalDate.of(2025, 1, 1), actor));
         assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc.update("""
                 insert into leave_policy_version_departments(policy_version_id, company_id, department_id)
                 values (?, ?, ?)

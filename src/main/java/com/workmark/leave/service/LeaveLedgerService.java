@@ -110,7 +110,8 @@ public class LeaveLedgerService {
         }
         LeaveBalanceEntry entry = accrualLedger.postManualTransaction(companyId, employee.getId(),
                 request.leaveType(), request.transactionType(), request.deltaDays(), null, actor.getId(),
-                request.reason(), effectivePolicyVersion(companyId, request.leaveType(), now));
+                request.reason(), effectivePolicyVersion(companyId, request.leaveType(), now),
+                policy.isAllowNegativeBalance());
         return entryView(entry);
     }
 
@@ -152,7 +153,8 @@ public class LeaveLedgerService {
             throw new ApiException(HttpStatus.CONFLICT, "Insufficient leave balance");
         }
         accrualLedger.postConsumption(companyId, employeeId, leaveType, days, requestId, actorId,
-                reason, effectivePolicyVersion(companyId, leaveType, clock.instant()));
+                reason, effectivePolicyVersion(companyId, leaveType, clock.instant()),
+                policy.isAllowNegativeBalance());
     }
 
     @Transactional

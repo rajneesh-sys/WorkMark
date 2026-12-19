@@ -103,7 +103,7 @@ public class LeavePolicyVersion extends AuditedEntity {
     @Column(name = "eligibility_finalized", nullable = false)
     private boolean eligibilityFinalized;
 
-    @Column(name = "automatic_allocation_enabled", nullable = false, updatable = false)
+    @Column(name = "automatic_allocation_enabled", nullable = false)
     private boolean automaticAllocationEnabled;
 
     @Column(nullable = false)
@@ -173,6 +173,15 @@ public class LeavePolicyVersion extends AuditedEntity {
             throw new IllegalStateException("Policy version cannot be activated in its current state");
         }
         active = true;
+    }
+
+    public void enableAutomaticAllocation() {
+        if (eligibilityScope != LeaveEligibilityScope.DEPARTMENTS
+                || !eligibilityFinalized || !active || automaticAllocationEnabled
+                || leaveType == LeaveType.UNPAID) {
+            throw new IllegalStateException("Automatic allocation cannot be enabled in the current policy state");
+        }
+        automaticAllocationEnabled = true;
     }
 
     public void closeOn(LocalDate lastEffectiveDate) {

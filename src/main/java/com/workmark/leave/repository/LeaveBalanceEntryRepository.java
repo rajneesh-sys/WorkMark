@@ -20,8 +20,12 @@ public interface LeaveBalanceEntryRepository extends JpaRepository<LeaveBalanceE
                         select sum(case when allocation.application_type = 'RESTORATION'
                                         then allocation.amount_days else -allocation.amount_days end)
                         from leave_balance_entry_allocations allocation
+                        join leave_balance_entries application
+                          on application.company_id = allocation.company_id
+                         and application.id = allocation.application_entry_id
                         where allocation.company_id = source.company_id
                           and allocation.source_entry_id = source.id
+                          and application.effective_at <= :asOf
                     ), 0.00), 0.00)))
                 from leave_balance_entries source
                 where source.company_id = :companyId and source.employee_id = :employeeId

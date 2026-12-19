@@ -61,8 +61,8 @@ public final class LeavePolicyCalendar {
         if (policy.getPolicyYearType() == LeavePolicyYearType.CALENDAR) {
             return LocalDate.of(year, 1, 1);
         }
-        return startPlusMonths(LocalDate.of(year, policy.getPolicyYearStartMonth(), 1),
-                policy.getPolicyYearStartDay() - 1L);
+        YearMonth startMonth = YearMonth.of(year, policy.getPolicyYearStartMonth());
+        return startMonth.atDay(Math.min(policy.getPolicyYearStartDay(), startMonth.lengthOfMonth()));
     }
 
     private static LocalDate startPlusMonths(LocalDate anchor, long months) {

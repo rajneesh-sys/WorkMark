@@ -1,10 +1,12 @@
 package com.workmark.database;
 
 import com.workmark.testing.PostgresTestDatabase;
+import com.workmark.testing.PostgresTestDatabaseCleanupExtension;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.FlywayException;
 import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -19,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+@ExtendWith(PostgresTestDatabaseCleanupExtension.class)
 class PasswordResetMigrationSafetyTest {
     private static final PostgresTestDatabase.Database POSTGRES =
             PostgresTestDatabase.forClass(PasswordResetMigrationSafetyTest.class);
@@ -59,7 +62,7 @@ class PasswordResetMigrationSafetyTest {
         }
         Flyway upgrade = flyway(fixture.schema, null);
         upgrade.migrate();
-        assertEquals(MigrationVersion.fromVersion("23"), upgrade.info().current().getVersion());
+        assertEquals(MigrationVersion.fromVersion("24"), upgrade.info().current().getVersion());
         assertEquals(3, fixture.jdbc.queryForObject("SELECT count(*) FROM password_reset_request_queue", Integer.class));
         assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
                 () -> new TransactionTemplate(new DataSourceTransactionManager(fixture.dataSource))

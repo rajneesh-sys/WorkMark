@@ -15,6 +15,7 @@ import com.workmark.employee.repository.EmployeeRepository;
 import com.workmark.employee.repository.EmployeeEmploymentEventRepository;
 import com.workmark.employee.repository.EmployeeEmploymentPeriodRepository;
 import com.workmark.leave.dto.LeaveActionRequest;
+import com.workmark.leave.dto.LeaveBalanceTransactionRequest;
 import com.workmark.leave.entity.LeaveBalanceEntry;
 import com.workmark.leave.entity.LeaveBalanceOperation;
 import com.workmark.leave.entity.LeaveBalanceOperationType;
@@ -40,6 +41,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -77,8 +79,10 @@ class LeaveLedgerConcurrencyIntegrationTest {
     @Autowired LeaveBalanceEntryRepository entries;
     @Autowired LeaveBalanceOperationRepository operations;
     @Autowired LeaveRequestRepository requests;
+    @Autowired JdbcTemplate jdbc;
     @Autowired LeaveLedgerService ledger;
     @Autowired LeaveAccrualLedgerService accrualLedger;
+    @Autowired LeaveEntitlementPreviewService entitlementPreviews;
     @Autowired LeaveService leaveService;
 
     private Company company;
@@ -356,10 +360,230 @@ class LeaveLedgerConcurrencyIntegrationTest {
                         && operation.getIdempotencyKey().startsWith("restoration-expiry:")));
     }
 
+    @Test
+    void automaticCreditOffsetsExistingDebtAndRestorationPreservesTheCreditLot() {
+        Employee trackedEmployee = newEmployee();
+        LocalDate joiningDate = LocalDate.now().minusYears(1);
+        addEmploymentHistory(trackedEmployee, joiningDate);
+        LeavePolicyVersion policy = automaticPolicyVersion(true);
+        LeaveRequest leaveRequest = request(trackedEmployee, BigDecimal.valueOf(2));
+        accrualLedger.postConsumption(company.getId(), trackedEmployee.getId(), LeaveType.CASUAL,
+                BigDecimal.valueOf(2), leaveRequest.getId(), approver.getId(), "Create eligible debt",
+                policy, true);
+
+        LocalDate today = LocalDate.now();
+        LeavePolicyCalendar.PolicyYear year = LeavePolicyCalendar.yearContaining(policy, today);
+        LeavePolicyCalendar.AccrualPeriod period = LeavePolicyCalendar.periods(policy, year).stream()
+                .filter(value -> !today.isBefore(value.start()) && !today.isAfter(value.end()))
+                .findFirst().orElseThrow();
+        LeaveBalanceEntry credit = accrualLedger.postAutomaticAccrual(company.getId(), trackedEmployee.getId(),
+                policy, calculation(policy, year, period, new BigDecimal("5.00"), new BigDecimal("5.00")))
+                .orElseThrow();
+
+        assertEquals(new BigDecimal("3.00"), entries.balance(company.getId(), trackedEmployee.getId(),
+                LeaveType.CASUAL.name(), Instant.now()));
+        assertEquals(new BigDecimal("3.00"), entries.remainingCreditLot(company.getId(), credit.getId()));
+        assertEquals(1, jdbc.queryForObject("""
+                select count(*) from leave_balance_entry_allocations
+                where company_id = ? and application_entry_id = ? and application_type = 'DEBT_OFFSET'
+                  and amount_days = 2.00
+                """, Integer.class, company.getId(), entries.findByLeaveRequestIdAndTransactionType(
+                leaveRequest.getId(), LeaveTransactionType.CONSUMPTION).orElseThrow().getId()));
+
+        accrualLedger.postRestoration(company.getId(), trackedEmployee.getId(), LeaveType.CASUAL,
+                BigDecimal.valueOf(2), leaveRequest.getId(), approver.getId(), "Restore canceled leave", policy);
+
+        assertEquals(new BigDecimal("5.00"), entries.balance(company.getId(), trackedEmployee.getId(),
+                LeaveType.CASUAL.name(), Instant.now()));
+        assertEquals(new BigDecimal("5.00"), entries.remainingCreditLot(company.getId(), credit.getId()));
+    }
+
+    @Test
+    void authorizedAdjustmentRetryDoesNotRepeatProvenanceWrites() {
+        Employee trackedEmployee = newEmployee();
+        LeavePolicyVersion policy = versionWithCarryLimit(0);
+        LeaveBalanceEntry source = trackedCredit(trackedEmployee, policy, BigDecimal.valueOf(5),
+                LeaveTransactionType.ALLOCATION, LeaveBalanceOperationType.INITIAL_ALLOCATION,
+                "adjustment-retry-source");
+        LocalDate yearStart = LocalDate.of(2024, 1, 1);
+        String key = "adjustment-retry:" + UUID.randomUUID();
+
+        LeaveBalanceEntry first = accrualLedger.postAuthorizedAdjustment(company.getId(), trackedEmployee.getId(),
+                LeaveType.CASUAL, LeaveBalanceOperationType.POLICY_ADJUSTMENT, BigDecimal.valueOf(-2),
+                approver.getId(), "Authorized adjustment", key, policy.getId(), yearStart,
+                yearStart, LocalDate.of(2024, 12, 31));
+        LeaveBalanceEntry retry = accrualLedger.postAuthorizedAdjustment(company.getId(), trackedEmployee.getId(),
+                LeaveType.CASUAL, LeaveBalanceOperationType.POLICY_ADJUSTMENT, BigDecimal.valueOf(-2),
+                approver.getId(), "Authorized adjustment", key, policy.getId(), yearStart,
+                yearStart, LocalDate.of(2024, 12, 31));
+
+        assertEquals(first.getId(), retry.getId());
+        assertEquals(new BigDecimal("3.00"), entries.balance(company.getId(), trackedEmployee.getId(),
+                LeaveType.CASUAL.name(), Instant.now()));
+        assertEquals(1, jdbc.queryForObject("""
+                select count(*) from leave_balance_entry_allocations
+                where company_id = ? and source_entry_id = ? and application_entry_id = ?
+                  and application_type = 'DEBT_OFFSET'
+                """, Integer.class, company.getId(), source.getId(), first.getId()));
+    }
+
+    @Test
+    void legacyNegativeBalancePolicyOverridesMissingOrStaleVersionSnapshots() {
+        basePolicy.update(BigDecimal.TEN, BigDecimal.ZERO, 0, true, true);
+        policies.saveAndFlush(basePolicy);
+        automaticPolicyVersion();
+        LeaveRequest leaveRequest = request(BigDecimal.valueOf(6));
+
+        ledger.consume(company.getId(), employee.getId(), LeaveType.CASUAL, BigDecimal.valueOf(6),
+                leaveRequest.getId(), approver.getId(), "Use configured negative balance");
+        ledger.addTransaction(company.getId(), currentUser, new LeaveBalanceTransactionRequest(
+                employee.getId(), LeaveType.CASUAL, LeaveTransactionType.MANUAL_ADJUSTMENT,
+                BigDecimal.valueOf(-1), "Manual debit under configured negative balance policy"));
+
+        assertEquals(new BigDecimal("-2.00"), balance());
+    }
+
+    @Test
+    void historicalBalanceIgnoresRestorationsEffectiveAfterTheQueryDate() {
+        Employee trackedEmployee = newEmployee();
+        LeavePolicyVersion policy = versionWithCarryLimit(6);
+        LocalDate policyYearStart = LocalDate.of(2024, 1, 1);
+        Instant sourceEffectiveAt = LocalDate.of(2025, 1, 1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant();
+        Instant expiresAt = LocalDate.of(2025, 7, 1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant();
+        LeaveBalanceOperation sourceOperation = operations.saveAndFlush(new LeaveBalanceOperation(
+                company.getId(), trackedEmployee.getId(), LeaveType.CASUAL,
+                LeaveBalanceOperationType.CARRY_FORWARD, "historical-expiring-source", policy.getId(),
+                policyYearStart, policyYearStart, LocalDate.of(2024, 12, 31),
+                BigDecimal.valueOf(5), BigDecimal.valueOf(5), BigDecimal.valueOf(5),
+                null, approver.getId(), "Historical carry-forward"));
+        LeaveBalanceEntry source = entries.saveAndFlush(new LeaveBalanceEntry(
+                company.getId(), trackedEmployee.getId(), LeaveType.CASUAL, LeaveTransactionType.CARRY_FORWARD,
+                BigDecimal.valueOf(5), null, approver.getId(), "Historical carry-forward", sourceEffectiveAt,
+                expiresAt, sourceOperation.getId(), policy.getId(), policyYearStart, policyYearStart,
+                LocalDate.of(2024, 12, 31), null));
+        LeaveRequest leaveRequest = request(trackedEmployee, BigDecimal.valueOf(2));
+        Instant consumptionAt = LocalDate.of(2025, 6, 1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant();
+        LeaveBalanceEntry consumption = trackedConsumption(trackedEmployee, policy, leaveRequest,
+                source, BigDecimal.valueOf(2), consumptionAt, "historical-consumption");
+        Instant restorationAt = LocalDate.of(2025, 8, 1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant();
+        LeaveBalanceOperation restorationOperation = operations.saveAndFlush(new LeaveBalanceOperation(
+                company.getId(), trackedEmployee.getId(), LeaveType.CASUAL,
+                LeaveBalanceOperationType.RESTORATION, "historical-restoration", policy.getId(),
+                null, null, null, BigDecimal.ZERO, BigDecimal.valueOf(2), BigDecimal.valueOf(2),
+                consumption.getId(), approver.getId(), "Later restoration"));
+        LeaveBalanceEntry restoration = entries.saveAndFlush(new LeaveBalanceEntry(
+                company.getId(), trackedEmployee.getId(), LeaveType.CASUAL, LeaveTransactionType.RESTORATION,
+                BigDecimal.valueOf(2), leaveRequest.getId(), approver.getId(), "Later restoration",
+                restorationAt, null, restorationOperation.getId(), policy.getId(), null, null, null,
+                consumption.getId()));
+        insertAllocation(source, restoration, "RESTORATION", BigDecimal.valueOf(2), restorationAt);
+
+        Instant historicalQuery = LocalDate.of(2025, 7, 15).atStartOfDay(java.time.ZoneOffset.UTC).toInstant();
+        assertEquals(BigDecimal.ZERO.setScale(2), entries.balance(company.getId(), trackedEmployee.getId(),
+                LeaveType.CASUAL.name(), historicalQuery));
+    }
+
+    @Test
+    void reversingFullyConsumedExpiredSourceCannotRestoreSpendableLeave() {
+        Employee trackedEmployee = newEmployee();
+        LeavePolicyVersion policy = versionWithCarryLimit(0);
+        LeaveBalanceEntry source = trackedCredit(trackedEmployee, policy, BigDecimal.valueOf(5),
+                LeaveTransactionType.ALLOCATION, LeaveBalanceOperationType.INITIAL_ALLOCATION,
+                "fully-consumed-expiring-source");
+        LeaveRequest leaveRequest = request(trackedEmployee, BigDecimal.valueOf(5));
+        Instant consumedAt = LocalDate.of(2024, 6, 1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant();
+        LeaveBalanceEntry consumption = trackedConsumption(trackedEmployee, policy, leaveRequest, source,
+                BigDecimal.valueOf(5), consumedAt, "fully-consumed-expiring-debit");
+
+        accrualLedger.carryForward(company.getId(), trackedEmployee.getId(), LeaveType.CASUAL,
+                new LeavePolicyCalendar.PolicyYear(LocalDate.of(2024, 1, 1), LocalDate.of(2024, 12, 31)),
+                approver.getId(), "Retire fully consumed year-end source");
+        accrualLedger.reverseOperation(company.getId(), consumption.getOperationId(), approver.getId(),
+                "Reverse old consumption", "reverse-expired-consumption:" + UUID.randomUUID()).orElseThrow();
+
+        assertEquals(BigDecimal.ZERO.setScale(2), entries.balance(company.getId(), trackedEmployee.getId(),
+                LeaveType.CASUAL.name(), Instant.now()));
+        assertEquals(new BigDecimal("-5.00"), entries.findAllByCompanyIdAndEmployeeIdOrderByEffectiveAtDesc(
+                company.getId(), trackedEmployee.getId(), org.springframework.data.domain.PageRequest.of(0, 100))
+                .stream().filter(entry -> entry.getTransactionType() == LeaveTransactionType.EXPIRY)
+                .map(LeaveBalanceEntry::getDeltaDays).reduce(BigDecimal.ZERO, BigDecimal::add));
+    }
+
+    @Test
+    void historicalPreviewUsesOnlyEarnedOperationsEffectiveByAsOfAndTheContainingPeriod() {
+        Employee trackedEmployee = newEmployee();
+        LocalDate joiningDate = LocalDate.of(2024, 1, 1);
+        addEmploymentHistory(trackedEmployee, joiningDate);
+        LeavePolicyVersion policy = monthlyAutomaticPolicyVersion();
+        trackedAccrual(trackedEmployee, policy, LocalDate.of(2025, 1, 1),
+                LocalDate.of(2025, 1, 1), LocalDate.of(2025, 1, 31),
+                new BigDecimal("0.85"), "preview-january");
+        trackedAccrual(trackedEmployee, policy, LocalDate.of(2025, 1, 1),
+                LocalDate.of(2025, 12, 1), LocalDate.of(2025, 12, 31),
+                new BigDecimal("9.00"), "preview-december");
+
+        LeaveEntitlementPreviewService.EntitlementPreview preview = entitlementPreviews.previewEmployee(
+                company.getId(), trackedEmployee.getId(), LeaveType.CASUAL, LocalDate.of(2025, 2, 15));
+        LeaveEntitlementCalculator.Calculation calculation = preview.policyCalculations().get(0).calculation();
+
+        assertEquals(LeaveEntitlementPreviewService.PreviewStatus.READY, preview.status());
+        assertEquals(new LeavePolicyCalendar.AccrualPeriod(
+                LocalDate.of(2025, 2, 1), LocalDate.of(2025, 2, 28)), calculation.accrualPeriod());
+        assertEquals(new BigDecimal("0.85"), calculation.previouslyEarnedDays());
+        assertEquals(new BigDecimal("1.26"), calculation.targetToDateDays());
+        assertEquals(false, calculation.reconciliationRequired());
+    }
+
     private LeaveRequest request(BigDecimal days) {
         LocalDate start = LocalDate.now().plusDays(30);
         return requests.save(new LeaveRequest(company.getId(), employee.getId(), LeaveType.CASUAL,
                 start, start.plusDays(days.intValue() - 1), days, "Concurrent leave"));
+    }
+
+    private LeaveRequest request(Employee target, BigDecimal days) {
+        LocalDate start = LocalDate.now().plusDays(30);
+        return requests.save(new LeaveRequest(company.getId(), target.getId(), LeaveType.CASUAL,
+                start, start.plusDays(days.intValue() - 1), days, "Tracked leave"));
+    }
+
+    private LeaveBalanceEntry trackedConsumption(Employee target, LeavePolicyVersion policy,
+                                                 LeaveRequest leaveRequest, LeaveBalanceEntry source,
+                                                 BigDecimal days, Instant effectiveAt, String key) {
+        LeaveBalanceOperation operation = operations.saveAndFlush(new LeaveBalanceOperation(
+                company.getId(), target.getId(), LeaveType.CASUAL, LeaveBalanceOperationType.CONSUMPTION,
+                key, policy.getId(), null, null, null, BigDecimal.ZERO.setScale(2), days.negate(),
+                days.negate(), null, approver.getId(), "Test historical consumption"));
+        LeaveBalanceEntry entry = entries.saveAndFlush(new LeaveBalanceEntry(
+                company.getId(), target.getId(), LeaveType.CASUAL, LeaveTransactionType.CONSUMPTION,
+                days.negate(), leaveRequest.getId(), approver.getId(), "Test historical consumption",
+                effectiveAt, null, operation.getId(), policy.getId(), null, null, null, null));
+        insertAllocation(source, entry, "CONSUMPTION", days, effectiveAt);
+        return entry;
+    }
+
+    private void insertAllocation(LeaveBalanceEntry source, LeaveBalanceEntry application, String type,
+                                  BigDecimal amount, Instant createdAt) {
+        jdbc.update("""
+                insert into leave_balance_entry_allocations
+                    (id, company_id, employee_id, leave_type, source_entry_id,
+                     application_entry_id, application_type, amount_days, created_at, updated_at)
+                values (gen_random_uuid(), ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, company.getId(), source.getEmployeeId(), source.getLeaveType().name(), source.getId(),
+                application.getId(), type, amount, java.sql.Timestamp.from(createdAt),
+                java.sql.Timestamp.from(createdAt));
+    }
+
+    private LeaveBalanceEntry trackedAccrual(Employee target, LeavePolicyVersion policy, LocalDate policyYearStart,
+                                             LocalDate periodStart, LocalDate periodEnd, BigDecimal amount,
+                                             String key) {
+        LeaveBalanceOperation operation = operations.saveAndFlush(new LeaveBalanceOperation(
+                company.getId(), target.getId(), LeaveType.CASUAL, LeaveBalanceOperationType.PERIODIC_ACCRUAL,
+                key, policy.getId(), policyYearStart, periodStart, periodEnd, amount, amount, amount,
+                null, approver.getId(), "Test historical accrual"));
+        Instant effectiveAt = periodEnd.atStartOfDay(java.time.ZoneOffset.UTC).toInstant();
+        return entries.saveAndFlush(new LeaveBalanceEntry(company.getId(), target.getId(), LeaveType.CASUAL,
+                LeaveTransactionType.ACCRUAL, amount, null, approver.getId(), "Test historical accrual",
+                effectiveAt, null, operation.getId(), policy.getId(), policyYearStart, periodStart, periodEnd, null));
     }
 
     private long countTransaction(UUID requestId, LeaveTransactionType type) {
@@ -386,9 +610,22 @@ class LeaveLedgerConcurrencyIntegrationTest {
     }
 
     private LeavePolicyVersion automaticPolicyVersion() {
+        return automaticPolicyVersion(false);
+    }
+
+    private LeavePolicyVersion automaticPolicyVersion(boolean allowNegativeBalance) {
         return policyVersions.saveAndFlush(new LeavePolicyVersion(basePolicy.getId(), company.getId(),
                 LeaveType.CASUAL, 1, BigDecimal.TEN, ANNUAL, PERIODIC, true,
                 LeavePolicyYearType.CALENDAR, 1, 1, LocalDate.of(2024, 1, 1), null,
+                LeaveJoiningDateRule.PRORATE, null, null, LeavePolicyRoundingMode.HALF_UP, 2,
+                null, BigDecimal.ZERO, 0, allowNegativeBalance, false, false,
+                ALL_EMPLOYEES, true, true, approver.getId()));
+    }
+
+    private LeavePolicyVersion monthlyAutomaticPolicyVersion() {
+        return policyVersions.saveAndFlush(new LeavePolicyVersion(basePolicy.getId(), company.getId(),
+                LeaveType.CASUAL, 1, BigDecimal.TEN, com.workmark.leave.entity.LeaveAccrualFrequency.MONTHLY,
+                PERIODIC, true, LeavePolicyYearType.CALENDAR, 1, 1, LocalDate.of(2024, 1, 1), null,
                 LeaveJoiningDateRule.PRORATE, null, null, LeavePolicyRoundingMode.HALF_UP, 2,
                 null, BigDecimal.ZERO, 0, false, false, false,
                 ALL_EMPLOYEES, true, true, approver.getId()));
@@ -396,7 +633,8 @@ class LeaveLedgerConcurrencyIntegrationTest {
 
     private void addEmploymentHistory(Employee target, LocalDate joiningDate) {
         employmentEvents.saveAndFlush(new EmployeeEmploymentEvent(company.getId(), target.getId(),
-                EmploymentEventType.HIRED, joiningDate, null, null, null, null, approver.getId(),
+                EmploymentEventType.HIRED, joiningDate, null,
+                com.workmark.employee.entity.EmployeeStatus.ACTIVE, null, joiningDate, approver.getId(),
                 "Test employment history"));
         employmentPeriods.saveAndFlush(new EmployeeEmploymentPeriod(company.getId(), target.getId(),
                 joiningDate, approver.getId(), "Test eligible period"));

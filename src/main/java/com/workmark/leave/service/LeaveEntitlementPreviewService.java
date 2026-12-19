@@ -137,8 +137,8 @@ public class LeaveEntitlementPreviewService {
                 continue;
             }
             AccrualPeriod period = selectedPeriod(policy, year, asOfDate);
-            BigDecimal earned = operations.sumEarnedEntitlement(companyId, employeeId, leaveType,
-                    policy.getId(), year.start(), ENTITLEMENT_OPERATIONS);
+            BigDecimal earned = operations.sumEarnedEntitlementAsOf(companyId, employeeId, leaveType,
+                    policy.getId(), year.start(), ENTITLEMENT_OPERATIONS, asOfInstant(companyId, asOfDate));
             if (earned == null) {
                 earned = BigDecimal.ZERO;
             }
@@ -259,10 +259,10 @@ public class LeaveEntitlementPreviewService {
         if (policy.getCreditMethod() == com.workmark.leave.entity.LeaveCreditMethod.UPFRONT) {
             return new AccrualPeriod(year.start(), year.end());
         }
-        return LeavePolicyCalendar.periods(policy, year).stream()
-                .filter(period -> !period.start().isAfter(asOfDate))
+        List<AccrualPeriod> periods = LeavePolicyCalendar.periods(policy, year);
+        return periods.stream()
+                .filter(period -> !period.start().isAfter(asOfDate) && !period.end().isBefore(asOfDate))
                 .findFirst()
-                .filter(period -> period.end().isAfter(asOfDate))
                 .orElseGet(() -> LeavePolicyCalendar.periods(policy, year).stream()
                         .filter(period -> !period.end().isAfter(asOfDate))
                         .reduce((first, second) -> second)

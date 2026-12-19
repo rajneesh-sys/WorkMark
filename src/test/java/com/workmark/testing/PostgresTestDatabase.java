@@ -32,6 +32,25 @@ public final class PostgresTestDatabase {
         return DATABASES.computeIfAbsent(testClass, PostgresTestDatabase::createDatabase);
     }
 
+    public static void dropDatabase(Class<?> testClass) {
+        Database database = DATABASES.get(testClass);
+        if (database == null) {
+            return;
+        }
+        Settings settings = settingsFrom(System.getenv());
+        String databaseName = databaseNameFromUrl(database.jdbcUrl());
+        try (Connection connection = DriverManager.getConnection(
+                settings.url(), settings.username(), settings.password());
+             Statement statement = connection.createStatement()) {
+            statement.execute("DROP DATABASE \"" + databaseName + "\"");
+            DATABASES.remove(testClass, database);
+        } catch (SQLException exception) {
+            throw new IllegalStateException(
+                    "Unable to drop the isolated PostgreSQL database for " + testClass.getSimpleName(),
+                    exception);
+        }
+    }
+
     static Settings settingsFrom(Map<String, String> environment) {
         String url = required(environment, URL_VARIABLE);
         String username = required(environment, USER_VARIABLE);
@@ -94,6 +113,14 @@ public final class PostgresTestDatabase {
         int queryStart = url.indexOf('?', pathStart);
         String query = queryStart < 0 ? "" : url.substring(queryStart);
         return url.substring(0, pathStart + 1) + databaseName + query;
+    }
+
+    private static String databaseNameFromUrl(String url) {
+        int pathStart = databasePathStart(url);
+        int databaseStart = pathStart + 1;
+        int queryStart = url.indexOf('?', databaseStart);
+        int databaseEnd = queryStart < 0 ? url.length() : queryStart;
+        return url.substring(databaseStart, databaseEnd);
     }
 
     private static int databasePathStart(String url) {
