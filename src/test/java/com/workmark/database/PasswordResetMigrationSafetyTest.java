@@ -1,5 +1,6 @@
 package com.workmark.database;
 
+import com.workmark.testing.PostgresTestDatabase;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.FlywayException;
 import org.flywaydb.core.api.MigrationVersion;
@@ -9,9 +10,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
@@ -21,11 +19,9 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-@Testcontainers
 class PasswordResetMigrationSafetyTest {
-    @Container
-    static final PostgreSQLContainer<?> POSTGRES =
-            new PostgreSQLContainer<>("postgres:15-alpine").withInitScript("postgres-test-init.sql");
+    private static final PostgresTestDatabase.Database POSTGRES =
+            PostgresTestDatabase.forClass(PasswordResetMigrationSafetyTest.class);
 
     @Test
     void v17RefusesPendingProcessingAndExpiredLeaseWithoutModifyingData() {
@@ -190,15 +186,15 @@ class PasswordResetMigrationSafetyTest {
     private Fixture fixture() {
         String schema = "reset_migration_" + UUID.randomUUID().toString().replace("-", "");
         flyway(schema, "16").migrate();
-        String url = POSTGRES.getJdbcUrl() + (POSTGRES.getJdbcUrl().contains("?") ? "&" : "?")
+        String url = POSTGRES.jdbcUrl() + (POSTGRES.jdbcUrl().contains("?") ? "&" : "?")
                 + "currentSchema=" + schema;
-        var dataSource = new DriverManagerDataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword());
+        var dataSource = new DriverManagerDataSource(url, POSTGRES.username(), POSTGRES.password());
         return new Fixture(schema, dataSource, new JdbcTemplate(dataSource));
     }
 
     private Flyway flyway(String schema, String target) {
         var configuration = Flyway.configure()
-                .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+                .dataSource(POSTGRES.jdbcUrl(), POSTGRES.username(), POSTGRES.password())
                 .schemas(schema);
         if (target != null) configuration.target(MigrationVersion.fromVersion(target));
         return configuration.load();

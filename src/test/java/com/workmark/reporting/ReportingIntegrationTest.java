@@ -1,5 +1,6 @@
 package com.workmark.reporting;
 
+import com.workmark.testing.PostgresTestDatabase;
 import com.workmark.testing.CloseTestContextAfterClass;
 import com.workmark.auth.entity.UserAccount;
 import com.workmark.auth.entity.UserRole;
@@ -26,9 +27,6 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.LocalDate;
 import java.time.Clock;
@@ -51,7 +49,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(properties = "app.jwt.secret=reporting-integration-test-secret-more-than-32-characters")
 @AutoConfigureMockMvc
-@Testcontainers
 @CloseTestContextAfterClass
 class ReportingIntegrationTest {
     @TestConfiguration
@@ -63,15 +60,9 @@ class ReportingIntegrationTest {
         }
     }
 
-    @Container
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine")
-            .withInitScript("postgres-test-init.sql");
-
     @DynamicPropertySource
     static void databaseProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
-        registry.add("spring.datasource.username", POSTGRES::getUsername);
-        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        PostgresTestDatabase.registerProperties(registry, ReportingIntegrationTest.class);
     }
 
     @Autowired MockMvc mvc;

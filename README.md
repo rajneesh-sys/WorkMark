@@ -104,7 +104,7 @@ V17 request snapshots depend on PostgreSQL transaction history. Drain active res
 
 ### GitHub Actions and image publishing
 
-CI checks the push or pull request diff, runs Java 21 tests with Docker-backed PostgreSQL (including PostgreSQL 15 fresh and populated V11 upgrades), builds the application and image, and scans production and test runtime dependencies with OWASP Dependency-Check. The unchanged CVSS 7.0 gate fails the dependency-scan job when a finding at or above that score remains; test and scan reports are uploaded even on failure when available. NVD availability or rate limiting can fail or delay a scan.
+CI checks the push or pull request diff, runs the complete Java 21 test suite against PostgreSQL 15 and 17 service containers, builds the application and image, and scans production and test runtime dependencies with OWASP Dependency-Check. The unchanged CVSS 7.0 gate fails the dependency-scan job when a finding at or above that score remains; test and scan reports are uploaded even on failure when available. NVD availability or rate limiting can fail or delay a scan.
 
 Azure deployment is disabled unless the repository variable `ENABLE_AZURE_DEPLOY=true` is set. Before enabling it, require the `build-test` and `dependency-scan` checks in `main` branch protection and configure the GitHub `production` environment with required reviewers and deployment-branch restrictions. The CI deploy job runs only for a `main` push after both jobs succeed, checks out that tested commit, and rejects it if `main` has moved. Manual CI runs and pull requests cannot deploy. It preserves the existing Azure login and registry secret references and does not set Container Apps environment variables. The source commit is tested, but the deploy action rebuilds its image; mutable base images can differ from the image tested in CI. Protect approval and registry access, and review immutable image promotion before production use.
 
@@ -221,10 +221,10 @@ The repository also provides `scripts/provision-btree-gist.ps1`; it requires the
 
 ## Tests
 
-Run unit and PostgreSQL/Testcontainers integration tests with:
+Run the complete unit and PostgreSQL integration suites locally with:
 
 ```powershell
-.\gradlew.bat test
+.\scripts\test-postgres.ps1
 ```
 
-Unit tests use JUnit 5 and Mockito. PostgreSQL Testcontainers cover fresh and populated V11-to-current migrations, bootstrap, company onboarding, account-token outbox persistence/retries/expiry/failure, rate limiting, and leave concurrency. Docker is required; the integration tests fail rather than skip if it is unavailable. CI checks the Docker socket and requires every designated PostgreSQL integration suite to run without skips. Testcontainers 1.21.4 defaults to Docker API 1.32, which Docker 29 rejects; CI sets `JAVA_TOOL_OPTIONS=-Dapi.version=1.44` for the Gradle test step. Set the same variable locally if using Docker 29. SMTP sender tests use mocks and do not require credentials. Real database TLS, SMTP STARTTLS/certificate/hostname verification, and delivery require the staging checks above.
+The script starts a separate, non-persistent PostgreSQL 17 Compose service, runs `clean test bootJar`, and removes the service and its data when the run finishes. Set `WORKMARK_TEST_POSTGRES_IMAGE` to `postgres:15-alpine` to run against PostgreSQL 15. CI runs the entire suite against both versions. Integration tests create an isolated database per test class and initialize `btree_gist`; they require the explicit `WORKMARK_TEST_POSTGRES_URL`, `WORKMARK_TEST_POSTGRES_USERNAME`, and `WORKMARK_TEST_POSTGRES_PASSWORD` settings. Missing or unreachable PostgreSQL fails the tests with setup details rather than skipping them. A direct `.\gradlew.bat test` is supported when those variables point to a dedicated test-only PostgreSQL service with `CREATEDB` permission; do not point them at development, staging, or production data. SMTP sender tests use mocks and do not require credentials. Real database TLS, SMTP STARTTLS/certificate/hostname verification, and delivery require the staging checks above.

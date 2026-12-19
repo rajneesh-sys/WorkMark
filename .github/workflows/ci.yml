@@ -11,6 +11,28 @@ permissions:
 jobs:
   build-test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres-version: [15, 17]
+    env:
+      WORKMARK_TEST_POSTGRES_URL: jdbc:postgresql://127.0.0.1:5432/postgres
+      WORKMARK_TEST_POSTGRES_USERNAME: workmark_test
+      WORKMARK_TEST_POSTGRES_PASSWORD: workmark_test_only
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres-version }}-alpine
+        env:
+          POSTGRES_DB: postgres
+          POSTGRES_USER: workmark_test
+          POSTGRES_PASSWORD: workmark_test_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U workmark_test -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,23 +54,8 @@ jobs:
             base="$(git hash-object -t tree /dev/null)"
           fi
           git diff --check "$base" HEAD
-      - name: Verify Docker is available for Testcontainers
+      - name: Build and run all unit and PostgreSQL integration tests
         shell: bash
-        run: |
-          echo "Docker context: $(docker context show)"
-          if [[ ! -S /var/run/docker.sock ]]; then
-            echo "::error::Docker socket /var/run/docker.sock is missing or is not a Unix socket"
-            exit 1
-          fi
-          ls -l /var/run/docker.sock
-          export DOCKER_HOST=unix:///var/run/docker.sock
-          echo "DOCKER_HOST=$DOCKER_HOST" >> "$GITHUB_ENV"
-          docker --host "$DOCKER_HOST" version
-      - name: Build and run all unit and integration tests
-        shell: bash
-        env:
-          # Testcontainers defaults to API 1.32, which Docker 29 rejects.
-          JAVA_TOOL_OPTIONS: -Dapi.version=1.44
         run: |
           set -o pipefail
           log="$(mktemp)"
@@ -63,16 +70,7 @@ jobs:
             echo "Maven repository rate limited the build; retrying attempt $((attempt + 1)) after $((attempt * 30)) seconds."
             sleep "$((attempt * 30))"
           done
-      - name: Report Testcontainers diagnostics
-        if: failure()
-        shell: bash
-        run: |
-          echo "Testcontainers provider messages from test reports:"
-          if [[ -d build/test-results/test ]]; then
-            grep -hiE 'DockerClientProviderStrategy|Could not find a valid Docker environment|client version .*too old|minimum supported API version' build/test-results/test/TEST-*.xml || true
-          fi
-          echo "See the uploaded test reports for complete failure details."
-      - name: Require PostgreSQL integration tests to run
+      - name: Require all PostgreSQL integration suites to run
         shell: bash
         run: |
           python3 - <<'PY'
@@ -81,16 +79,20 @@ jobs:
           import xml.etree.ElementTree as ET
 
           suites = {
-              "com.workmark.database.MigrationTenantIntegrityTest": 2,
-              "com.workmark.database.PasswordResetMigrationSafetyTest": 4,
-              "com.workmark.auth.service.PostgresAccountTokenOutboxIntegrationTest": 5,
+              "com.workmark.database.MigrationTenantIntegrityTest": 4,
+              "com.workmark.database.PasswordResetMigrationSafetyTest": 5,
+              "com.workmark.auth.service.PostgresAccountTokenOutboxIntegrationTest": 6,
               "com.workmark.auth.service.PostgresPasswordResetRateLimiterIntegrationTest": 9,
               "com.workmark.auth.service.PasswordResetHttpIntegrationTest": 12,
               "com.workmark.auth.service.PasswordResetBoundaryHttpIntegrationTest": 7,
-              "com.workmark.auth.service.PasswordResetRequestQueueIntegrationTest": 16,
-              "com.workmark.company.CompanyOnboardingIntegrationTest": 11,
-              "com.workmark.leave.service.LeaveLedgerConcurrencyIntegrationTest": 5,
-              "com.workmark.employee.importing.EmployeeImportIntegrationTest": 12,
+              "com.workmark.auth.service.PasswordResetRequestQueueIntegrationTest": 25,
+              "com.workmark.company.CompanyOnboardingIntegrationTest": 21,
+              "com.workmark.leave.service.LeaveLedgerConcurrencyIntegrationTest": 10,
+              "com.workmark.employee.importing.EmployeeImportIntegrationTest": 15,
+              "com.workmark.holiday.controller.HolidayCalendarControllerTest": 5,
+              "com.workmark.holiday.controller.HolidayCalendarSecurityIntegrationTest": 7,
+              "com.workmark.holiday.repository.HolidayCalendarRepositoryIntegrationTest": 8,
+              "com.workmark.reporting.ReportingIntegrationTest": 40,
           }
           errors = []
           total = 0

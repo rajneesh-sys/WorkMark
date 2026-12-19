@@ -1,5 +1,6 @@
 package com.workmark.leave.service;
 
+import com.workmark.testing.PostgresTestDatabase;
 import com.workmark.auth.entity.UserAccount;
 import com.workmark.auth.entity.UserRole;
 import com.workmark.auth.repository.UserAccountRepository;
@@ -39,9 +40,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -62,18 +60,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(properties = "app.jwt.secret=leave-concurrency-integration-secret-with-more-than-32-characters")
-@Testcontainers
 @CloseTestContextAfterClass
 class LeaveLedgerConcurrencyIntegrationTest {
-    @Container
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine")
-            .withInitScript("postgres-test-init.sql");
-
     @DynamicPropertySource
     static void databaseProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
-        registry.add("spring.datasource.username", POSTGRES::getUsername);
-        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        PostgresTestDatabase.registerProperties(registry, LeaveLedgerConcurrencyIntegrationTest.class);
     }
 
     @Autowired CompanyRepository companies;

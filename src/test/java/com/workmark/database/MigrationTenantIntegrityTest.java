@@ -1,13 +1,11 @@
 package com.workmark.database;
 
+import com.workmark.testing.PostgresTestDatabase;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.LocalDate;
 import java.util.UUID;
@@ -17,16 +15,14 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@Testcontainers
 class MigrationTenantIntegrityTest {
-    @Container
-    static final PostgreSQLContainer<?> POSTGRES =
-            new PostgreSQLContainer<>("postgres:17-alpine").withInitScript("postgres-test-init.sql");
+    private static final PostgresTestDatabase.Database POSTGRES =
+            PostgresTestDatabase.forClass(MigrationTenantIntegrityTest.class);
 
     @Test
     void freshDatabaseMigratesToCurrentVersion() {
         Flyway flyway = Flyway.configure()
-                .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+                .dataSource(POSTGRES.jdbcUrl(), POSTGRES.username(), POSTGRES.password())
                 .schemas("fresh_install")
                 .load();
         flyway.migrate();
@@ -38,13 +34,13 @@ class MigrationTenantIntegrityTest {
     @Test
     void populatedV17UpgradeAddsImmutableTenantScopedExportAudit() {
         String schema = "export_upgrade";
-        Flyway old = Flyway.configure().dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+        Flyway old = Flyway.configure().dataSource(POSTGRES.jdbcUrl(), POSTGRES.username(), POSTGRES.password())
                 .schemas(schema).target(MigrationVersion.fromVersion("17")).load();
         old.migrate();
-        String jdbcUrl = POSTGRES.getJdbcUrl();
+        String jdbcUrl = POSTGRES.jdbcUrl();
         jdbcUrl += (jdbcUrl.contains("?") ? "&" : "?") + "currentSchema=" + schema;
         DriverManagerDataSource dataSource = new DriverManagerDataSource(
-                jdbcUrl, POSTGRES.getUsername(), POSTGRES.getPassword());
+                jdbcUrl, POSTGRES.username(), POSTGRES.password());
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         UUID company = UUID.randomUUID();
         UUID actor = UUID.randomUUID();
@@ -58,7 +54,7 @@ class MigrationTenantIntegrityTest {
                 values (?, ?, 'Actor', ?, 'hash', 'HR', true, 0, now(), now())
                 """, actor, company, actor + "@example.test");
         Flyway upgraded = Flyway.configure()
-                .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+                .dataSource(POSTGRES.jdbcUrl(), POSTGRES.username(), POSTGRES.password())
                 .schemas(schema).load();
         upgraded.migrate();
         assertEquals(MigrationVersion.fromVersion("23"), upgraded.info().current().getVersion());
@@ -88,14 +84,14 @@ class MigrationTenantIntegrityTest {
     @Test
     void leaveApproverConstraintIsTenantScopedAndAllowsNull() {
         Flyway existingDatabase = Flyway.configure()
-                .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+                .dataSource(POSTGRES.jdbcUrl(), POSTGRES.username(), POSTGRES.password())
                 .target(MigrationVersion.fromVersion("11"))
                 .load();
         existingDatabase.migrate();
         assertEquals(MigrationVersion.fromVersion("11"), existingDatabase.info().current().getVersion());
 
         DriverManagerDataSource dataSource = new DriverManagerDataSource(
-                POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+                POSTGRES.jdbcUrl(), POSTGRES.username(), POSTGRES.password());
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
 
         UUID companyA = UUID.randomUUID();
@@ -135,7 +131,7 @@ class MigrationTenantIntegrityTest {
                 """, leaveA, companyA, employeeA);
 
         Flyway upgradedDatabase = Flyway.configure()
-                .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+                .dataSource(POSTGRES.jdbcUrl(), POSTGRES.username(), POSTGRES.password())
                 .load();
         upgradedDatabase.migrate();
 
@@ -162,16 +158,16 @@ class MigrationTenantIntegrityTest {
     void v21UpgradePreservesLedgerAndBackfillsDisabledLeavePolicyVersion() {
         String schema = "leave_policy_upgrade_" + UUID.randomUUID().toString().replace("-", "");
         Flyway old = Flyway.configure()
-                .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+                .dataSource(POSTGRES.jdbcUrl(), POSTGRES.username(), POSTGRES.password())
                 .schemas(schema)
                 .target(MigrationVersion.fromVersion("21"))
                 .load();
         old.migrate();
 
-        String jdbcUrl = POSTGRES.getJdbcUrl();
+        String jdbcUrl = POSTGRES.jdbcUrl();
         jdbcUrl += (jdbcUrl.contains("?") ? "&" : "?") + "currentSchema=" + schema;
         JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                jdbcUrl, POSTGRES.getUsername(), POSTGRES.getPassword()));
+                jdbcUrl, POSTGRES.username(), POSTGRES.password()));
 
         UUID company = UUID.randomUUID();
         UUID employee = UUID.randomUUID();
@@ -228,7 +224,7 @@ class MigrationTenantIntegrityTest {
                 """, ledgerEntry, company, employee);
 
         Flyway upgraded = Flyway.configure()
-                .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+                .dataSource(POSTGRES.jdbcUrl(), POSTGRES.username(), POSTGRES.password())
                 .schemas(schema)
                 .load();
         upgraded.migrate();

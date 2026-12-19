@@ -1,5 +1,6 @@
 package com.workmark.holiday.repository;
 
+import com.workmark.testing.PostgresTestDatabase;
 import com.workmark.testing.CloseTestContextAfterClass;
 import com.workmark.holiday.entity.*;
 import org.junit.jupiter.api.AfterEach;
@@ -11,9 +12,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -39,20 +37,13 @@ import static org.junit.jupiter.api.Assertions.*;
     "spring.flyway.enabled=true",
     "spring.flyway.locations=classpath:db/migration"
 })
-@Testcontainers
 @ActiveProfiles("prod")
 @CloseTestContextAfterClass
 public class HolidayCalendarRepositoryIntegrationTest {
 
-    @Container
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine")
-        .withInitScript("postgres-test-init.sql");
-
     @DynamicPropertySource
     static void databaseProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
-        registry.add("spring.datasource.username", POSTGRES::getUsername);
-        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        PostgresTestDatabase.registerProperties(registry, HolidayCalendarRepositoryIntegrationTest.class);
     }
 
     @Autowired

@@ -1,5 +1,6 @@
 package com.workmark.employee.importing;
 
+import com.workmark.testing.PostgresTestDatabase;
 import com.workmark.testing.CloseTestContextAfterClass;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -37,9 +38,6 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
@@ -79,21 +77,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.servlet.multipart.max-request-size=16KB"
 })
 @AutoConfigureMockMvc
-@Testcontainers
 @CloseTestContextAfterClass
 class EmployeeImportIntegrationTest {
     private static final String HEADER = "Employee Code,First Name,Last Name,Email,Phone,Department,Designation,"
             + "Manager Employee Code,Joining Date\n";
 
-    @Container
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine")
-            .withInitScript("postgres-test-init.sql");
-
     @DynamicPropertySource
     static void databaseProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
-        registry.add("spring.datasource.username", POSTGRES::getUsername);
-        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        PostgresTestDatabase.registerProperties(registry, EmployeeImportIntegrationTest.class);
     }
 
     @Autowired MockMvc mvc;

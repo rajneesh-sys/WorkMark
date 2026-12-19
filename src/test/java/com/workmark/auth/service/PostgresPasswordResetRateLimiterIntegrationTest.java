@@ -1,5 +1,6 @@
 package com.workmark.auth.service;
 
+import com.workmark.testing.PostgresTestDatabase;
 import com.workmark.testing.CloseTestContextAfterClass;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -10,9 +11,6 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -39,21 +37,14 @@ import static org.mockito.Mockito.*;
         "app.auth.login-rate-limit.reset-ip-max-failures=1000",
         "app.auth.login-rate-limit.reset-max-tracked-keys=10000"
 })
-@Testcontainers
 @CloseTestContextAfterClass
 class PostgresPasswordResetRateLimiterIntegrationTest {
     private static final String SECRET = "reset-limiter-integration-secret-with-more-than-32-characters";
     private static final long PREVIOUS_GLOBAL_LOCK_KEY = 6288528922353146195L;
 
-    @Container
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine")
-            .withInitScript("postgres-test-init.sql");
-
     @DynamicPropertySource
     static void databaseProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
-        registry.add("spring.datasource.username", POSTGRES::getUsername);
-        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        PostgresTestDatabase.registerProperties(registry, PostgresPasswordResetRateLimiterIntegrationTest.class);
     }
 
     @Autowired JdbcTemplate jdbc;

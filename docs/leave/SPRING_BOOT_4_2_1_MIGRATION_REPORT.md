@@ -1,5 +1,9 @@
 # Spring Boot 4.2.1 migration and test-transport report
 
+> Remediation update: the Testcontainers transport was subsequently removed
+> and replaced with ephemeral PostgreSQL services. Current results are in
+> [the test-transport remediation report](./PHASE_2_1_TEST_TRANSPORT_REMEDIATION_REPORT.md).
+
 ## Executive summary
 
 The approved Spring Boot 4.2.1 migration is implemented on
