@@ -129,7 +129,7 @@ public class LeaveService {
         }
         LeaveStatus previous = leave.getStatus();
         ledger.consume(companyId, leave.getEmployeeId(), leave.getLeaveType(), leave.getNumberOfDays(),
-                leave.getId(), user.getId(), action.comment());
+                leave.getId(), user, action.comment());
         leave.approve(user.getId());
         recordHistory(companyId, leave, previous, leave.getStatus(), user,
                 LeaveHistoryAction.APPROVED, action.comment());

@@ -29,6 +29,10 @@ public class LeavePolicy extends AuditedEntity {
     private int carryForwardExpiryMonths;
     @Column(name = "allow_negative_balance", nullable = false)
     private boolean allowNegativeBalance;
+    @Column(name = "negative_balance_floor_days", precision = 8, scale = 2)
+    private BigDecimal negativeBalanceFloorDays;
+    @Column(name = "negative_balance_recovery_terms", length = 1000)
+    private String negativeBalanceRecoveryTerms;
     @Column(nullable = false)
     private boolean active;
 
@@ -37,11 +41,19 @@ public class LeavePolicy extends AuditedEntity {
     public LeavePolicy(UUID companyId, LeaveType leaveType, BigDecimal annualAllocationDays,
                        BigDecimal carryForwardLimitDays, int carryForwardExpiryMonths,
                        boolean allowNegativeBalance, boolean active) {
+        this(companyId, leaveType, annualAllocationDays, carryForwardLimitDays,
+                carryForwardExpiryMonths, allowNegativeBalance, null, null, active);
+    }
+
+    public LeavePolicy(UUID companyId, LeaveType leaveType, BigDecimal annualAllocationDays,
+                       BigDecimal carryForwardLimitDays, int carryForwardExpiryMonths,
+                       boolean allowNegativeBalance, BigDecimal negativeBalanceFloorDays,
+                       String negativeBalanceRecoveryTerms, boolean active) {
         this.id = UUID.randomUUID();
         this.companyId = companyId;
         this.leaveType = leaveType;
         update(annualAllocationDays, carryForwardLimitDays, carryForwardExpiryMonths,
-                allowNegativeBalance, active);
+                allowNegativeBalance, negativeBalanceFloorDays, negativeBalanceRecoveryTerms, active);
     }
 
     public UUID getId() { return id; }
@@ -51,14 +63,30 @@ public class LeavePolicy extends AuditedEntity {
     public BigDecimal getCarryForwardLimitDays() { return carryForwardLimitDays; }
     public int getCarryForwardExpiryMonths() { return carryForwardExpiryMonths; }
     public boolean isAllowNegativeBalance() { return allowNegativeBalance; }
+    public BigDecimal getNegativeBalanceFloorDays() { return negativeBalanceFloorDays; }
+    public String getNegativeBalanceRecoveryTerms() { return negativeBalanceRecoveryTerms; }
     public boolean isActive() { return active; }
 
     public void update(BigDecimal annualAllocationDays, BigDecimal carryForwardLimitDays,
                        int carryForwardExpiryMonths, boolean allowNegativeBalance, boolean active) {
+        update(annualAllocationDays, carryForwardLimitDays, carryForwardExpiryMonths,
+                allowNegativeBalance, null, null, active);
+    }
+
+    public void update(BigDecimal annualAllocationDays, BigDecimal carryForwardLimitDays,
+                       int carryForwardExpiryMonths, boolean allowNegativeBalance,
+                       BigDecimal negativeBalanceFloorDays, String negativeBalanceRecoveryTerms,
+                       boolean active) {
         this.annualAllocationDays = annualAllocationDays;
         this.carryForwardLimitDays = carryForwardLimitDays;
         this.carryForwardExpiryMonths = carryForwardExpiryMonths;
         this.allowNegativeBalance = allowNegativeBalance;
+        this.negativeBalanceFloorDays = negativeBalanceFloorDays;
+        this.negativeBalanceRecoveryTerms = normalize(negativeBalanceRecoveryTerms);
         this.active = active;
+    }
+
+    private String normalize(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 }

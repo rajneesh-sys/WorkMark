@@ -13,4 +13,6 @@ public record LeavePolicyRequest(
         @NotNull @DecimalMin("0.00") @Digits(integer = 5, fraction = 2) BigDecimal carryForwardLimitDays,
         @Min(0) @Max(120) int carryForwardExpiryMonths,
         boolean allowNegativeBalance,
+        BigDecimal negativeBalanceFloorDays,
+        String negativeBalanceRecoveryTerms,
         boolean active) {}

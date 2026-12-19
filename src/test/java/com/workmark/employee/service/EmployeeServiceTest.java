@@ -9,6 +9,7 @@ import com.workmark.employee.dto.EmployeeRequest;
 import com.workmark.employee.entity.Employee;
 import com.workmark.employee.entity.EmployeeStatus;
 import com.workmark.employee.repository.EmployeeRepository;
+import com.workmark.leave.service.LeaveAccrualEligibilityService;
 import com.workmark.security.CurrentUser;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -36,6 +37,7 @@ class EmployeeServiceTest {
     @Mock DepartmentRepository departments;
     @Mock UserAccountRepository users;
     @Mock EmployeeEmploymentService employment;
+    @Mock LeaveAccrualEligibilityService accrualEligibility;
 
     @Test
     void createEmployeeInTenant() {
@@ -47,6 +49,7 @@ class EmployeeServiceTest {
 
         assertEquals(companyId, result.companyId());
         assertEquals("E-101", result.employeeCode());
+        verify(accrualEligibility).registerIndividualHire(any(Employee.class), any(UUID.class));
     }
 
     @Test
@@ -202,6 +205,7 @@ class EmployeeServiceTest {
     }
 
     private EmployeeService service() {
-        return new EmployeeService(employees, departments, users, new EmployeeAccessPolicy(employees), employment);
+        return new EmployeeService(employees, departments, users, new EmployeeAccessPolicy(employees),
+                employment, accrualEligibility);
     }
 }

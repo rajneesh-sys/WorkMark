@@ -7,4 +7,5 @@ import java.util.UUID;
 
 public record LeaveBalanceView(UUID employeeId, LeaveType leaveType, BigDecimal balanceDays,
                                BigDecimal annualAllocationDays, BigDecimal carryForwardLimitDays,
-                               int carryForwardExpiryMonths, boolean allowNegativeBalance) {}
+                               int carryForwardExpiryMonths, boolean allowNegativeBalance,
+                               BigDecimal negativeBalanceFloorDays, String negativeBalanceRecoveryTerms) {}

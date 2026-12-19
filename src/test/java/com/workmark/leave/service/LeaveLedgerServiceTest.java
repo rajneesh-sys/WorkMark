@@ -45,7 +45,7 @@ class LeaveLedgerServiceTest {
 
         ApiException error = assertThrows(ApiException.class, () -> service.setPolicy(companyId, admin,
                 LeaveType.CASUAL, new LeavePolicyRequest(BigDecimal.valueOf(20), BigDecimal.valueOf(5),
-                        12, false, true)));
+                        12, false, null, null, true)));
 
         assertEquals(HttpStatus.BAD_REQUEST, error.getStatus());
         verify(policies, never()).save(any());

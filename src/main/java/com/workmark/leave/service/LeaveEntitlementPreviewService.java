@@ -169,9 +169,16 @@ public class LeaveEntitlementPreviewService {
         EntitlementPreview preview = previewEmployee(companyId, employeeId, leaveType);
         BigDecimal legacyNet = preview.legacyUntrackedNetBalance();
         boolean hasUntrackedHistory = entries.hasUntrackedEntries(companyId, employeeId, leaveType.name());
+        boolean hasManualAdjustments = operations.existsByCompanyIdAndEmployeeIdAndLeaveTypeAndOperationTypeIn(
+                companyId, employeeId, leaveType, List.of(
+                        LeaveBalanceOperationType.MANUAL_ADJUSTMENT,
+                        LeaveBalanceOperationType.POLICY_ADJUSTMENT,
+                        LeaveBalanceOperationType.ELIGIBILITY_ADJUSTMENT));
         return new ReconciliationAssessment(companyId, employeeId, leaveType, preview.status(),
                 preview.policyYear(), preview.policyCalculations(), legacyNet, hasUntrackedHistory,
-                hasUntrackedHistory || preview.status() == PreviewStatus.MISSING_EMPLOYMENT_HISTORY
+                hasManualAdjustments,
+                hasUntrackedHistory || hasManualAdjustments
+                        || preview.status() == PreviewStatus.MISSING_EMPLOYMENT_HISTORY
                         || preview.status() == PreviewStatus.AMBIGUOUS_EMPLOYMENT_HISTORY
                         || preview.status() == PreviewStatus.POLICY_YEAR_CHANGE_REQUIRES_RECONCILIATION);
     }
@@ -323,7 +330,8 @@ public class LeaveEntitlementPreviewService {
                                            PreviewStatus status, PolicyYear policyYear,
                                            List<PolicyCalculation> policyCalculations,
                                            BigDecimal legacyUntrackedNetBalance,
-                                           boolean hasUntrackedLedgerHistory, boolean requiresManualReview) {}
+                                           boolean hasUntrackedLedgerHistory, boolean hasManualAdjustments,
+                                           boolean requiresManualReview) {}
 
     public enum PreviewStatus {
         READY,
