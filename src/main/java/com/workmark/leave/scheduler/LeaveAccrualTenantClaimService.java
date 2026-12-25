@@ -42,31 +42,34 @@ public class LeaveAccrualTenantClaimService {
                     where company.status = 'ACTIVE' and control.processing_mode <> 'DISABLED'
                     on conflict (company_id) do nothing
                     """, Timestamp.from(now), Timestamp.from(now));
-            List<UUID> companies = jdbc.query("""
-                    select claim.company_id
-                    from leave_accrual_tenant_claims claim
-                    join companies company on company.id = claim.company_id
-                    join leave_accrual_tenant_controls control on control.company_id = claim.company_id
-                    where company.status = 'ACTIVE'
-                      and control.processing_mode <> 'DISABLED'
-                      and claim.halted = false
-                      and (claim.lease_expires_at is null or claim.lease_expires_at < ?)
-                      and (claim.next_eligible_at is null or claim.next_eligible_at <= ?)
-                    order by claim.last_run_started_at nulls first, claim.company_id
-                    limit ?
-                    for update of claim skip locked
-                    """, (rs, row) -> rs.getObject("company_id", UUID.class),
-                    Timestamp.from(now), Timestamp.from(now), limit);
             Instant leaseExpiry = now.plus(properties.getLeaseDuration());
-            for (UUID companyId : companies) {
-                jdbc.update("""
-                        update leave_accrual_tenant_claims
-                        set lease_run_id = ?, lease_expires_at = ?, last_run_started_at = ?,
-                            row_version = row_version + 1, updated_at = ?
-                        where company_id = ?
-                        """, runId, Timestamp.from(leaseExpiry), Timestamp.from(now), Timestamp.from(now), companyId);
-            }
-            return companies;
+            List<UUID> claimed = jdbc.query("""
+                    with claimable as (
+                        select claim.company_id
+                        from leave_accrual_tenant_claims claim
+                        join companies company on company.id = claim.company_id
+                        join leave_accrual_tenant_controls control on control.company_id = claim.company_id
+                        where company.status = 'ACTIVE'
+                          and control.processing_mode <> 'DISABLED'
+                          and claim.halted = false
+                          and (claim.lease_expires_at is null or claim.lease_expires_at < ?)
+                          and (claim.next_eligible_at is null or claim.next_eligible_at <= ?)
+                        order by claim.last_run_started_at nulls first, claim.company_id
+                        limit ?
+                        for update of claim skip locked
+                    )
+                    update leave_accrual_tenant_claims claim
+                    set lease_run_id = ?, lease_expires_at = ?, last_run_started_at = ?,
+                        row_version = row_version + 1, updated_at = ?
+                    from claimable
+                    where claim.company_id = claimable.company_id
+                      and (claim.lease_run_id is null or claim.lease_expires_at < ?)
+                    returning claim.company_id
+                    """, (rs, row) -> rs.getObject("company_id", UUID.class),
+                    Timestamp.from(now), Timestamp.from(now), limit,
+                    runId, Timestamp.from(leaseExpiry), Timestamp.from(now), Timestamp.from(now),
+                    Timestamp.from(now));
+            return claimed;
         });
     }
 

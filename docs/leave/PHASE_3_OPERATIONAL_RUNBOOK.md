@@ -74,3 +74,11 @@ production allocation or reconciliation apply in this phase.
 - The earliest-expiring deferred lot releases first.
 - Expired deferred lots are state-expired and never released.
 - Dry-run creates no deferred lots, release credits or deferred expiry events.
+
+## Phase 3.3 replica operation
+
+- Tenant claims are atomic PostgreSQL leases; do not preselect and update leases separately.
+- Stale lease renewals are rejected.
+- If a process is terminated, wait for lease expiry or explicitly resume only after investigation.
+- Never alter `lease_run_id`, operation keys or ledger rows directly to repair work.
+- Independent replicas must revalidate eligibility inside the employee/ledger transaction.

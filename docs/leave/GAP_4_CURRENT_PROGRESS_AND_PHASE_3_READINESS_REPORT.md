@@ -1,5 +1,18 @@
 # WorkMark GAP 4 — Current Progress and Phase 3 Readiness
 
+## Phase 3.3 independent acceptance update — 2026-12-25
+
+- Current `main` was merged safely into the feature branch using a merge commit.
+- An atomic tenant-claim defect was found and corrected with PostgreSQL `FOR UPDATE SKIP LOCKED`
+  plus locked update/returning and lease recheck.
+- PostgreSQL 15 and 17 pass 365 tests across 46 suites.
+- Independent application replicas were not fully proven as separate OS/container worker processes.
+- 1,000/10,000-employee application workload, process interruption and post-commit recovery
+  evidence remain incomplete.
+- Phase 3.3 final acceptance: NO-GO.
+- Phase 4 development: NO-GO.
+- Production enablement: NO-GO.
+
 ## Phase 3.2 deferred and recovery update — 2026-12-25
 
 - V28 implements supporting deferred-entitlement lots and lifecycle operations.

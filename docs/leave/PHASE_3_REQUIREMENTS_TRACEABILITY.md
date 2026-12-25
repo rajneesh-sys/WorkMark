@@ -24,6 +24,10 @@
 | Expiry before balance mutation | Implemented | Ledger mutation guards and delayed-expiry integration test |
 | Carry-forward year transition | Implemented | Existing ledger carry service invoked from employee lifecycle orchestration |
 | Deferred entitlement release | Implemented | V28 lot model, FEFO release, expiry and atomic ledger credit |
+| Atomic tenant claim | Implemented | CTE `FOR UPDATE SKIP LOCKED` claim/update/returning and PostgreSQL replica test |
+| Independent OS/container replicas | Not evidenced | Separate-process worker harness not available |
+| Worker interruption at commit boundaries | Not evidenced | Transaction rollback/uncertain outcome tests remain incomplete |
+| 1,000/10,000 app-level workload | Partial | 10,000-row keyset probe only; no application scheduler benchmark |
 | Production execute capability | Blocked | API reject and V25 false gate |
 
 **Overall Phase 3 status:** development complete for disabled/dry-run scope; production
