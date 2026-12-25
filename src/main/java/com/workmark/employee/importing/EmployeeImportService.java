@@ -24,6 +24,7 @@ import com.workmark.employee.importing.ParsedImportFile.ParsedRow;
 import com.workmark.employee.repository.EmployeeRepository;
 import com.workmark.employee.service.EmployeeAccessPolicy;
 import com.workmark.employee.service.EmployeeEmploymentService;
+import com.workmark.leave.service.LeaveAccrualEligibilityService;
 import com.workmark.security.CurrentUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -73,6 +74,7 @@ public class EmployeeImportService {
     private final DepartmentRepository departments;
     private final EmployeeAccessPolicy accessPolicy;
     private final EmployeeEmploymentService employment;
+    private final LeaveAccrualEligibilityService accrualEligibility;
     private final AuthService auth;
     private final EmployeeImportProperties properties;
     private final MultipartProperties multipartProperties;
@@ -87,6 +89,7 @@ public class EmployeeImportService {
                                  EmployeeImportRepository imports, EmployeeRepository employees,
                                  DepartmentRepository departments, EmployeeAccessPolicy accessPolicy,
                                  EmployeeEmploymentService employment,
+                                 LeaveAccrualEligibilityService accrualEligibility,
                                  AuthService auth, EmployeeImportProperties properties,
                                  MultipartProperties multipartProperties, EmployeeImportFiles files,
                                  JdbcTemplate jdbc, Clock clock, PlatformTransactionManager transactionManager) {
@@ -97,6 +100,7 @@ public class EmployeeImportService {
         this.departments = departments;
         this.accessPolicy = accessPolicy;
         this.employment = employment;
+        this.accrualEligibility = accrualEligibility;
         this.auth = auth;
         this.properties = properties;
         this.multipartProperties = multipartProperties;
@@ -361,6 +365,7 @@ public class EmployeeImportService {
         for (Employee employee : batch) {
             employment.registerHire(employee, user.getId(),
                     "Employee created through bulk import " + importId);
+            accrualEligibility.registerBulkImport(employee, user.getId());
         }
         return created;
     }

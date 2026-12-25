@@ -86,6 +86,7 @@ public interface LeaveBalanceEntryRepository extends JpaRepository<LeaveBalanceE
 
     boolean existsByLeaveRequestIdAndTransactionType(UUID leaveRequestId, LeaveTransactionType transactionType);
     long countByLeaveRequestIdAndTransactionType(UUID leaveRequestId, LeaveTransactionType transactionType);
+    long countByCompanyIdAndEmployeeId(UUID companyId, UUID employeeId);
 
     java.util.Optional<LeaveBalanceEntry> findByLeaveRequestIdAndTransactionType(
             UUID leaveRequestId, LeaveTransactionType transactionType);

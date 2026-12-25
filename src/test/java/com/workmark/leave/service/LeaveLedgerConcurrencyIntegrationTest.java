@@ -19,6 +19,9 @@ import com.workmark.leave.dto.LeaveBalanceTransactionRequest;
 import com.workmark.leave.entity.LeaveBalanceEntry;
 import com.workmark.leave.entity.LeaveBalanceOperation;
 import com.workmark.leave.entity.LeaveBalanceOperationType;
+import com.workmark.leave.entity.LeaveAccrualEligibility;
+import com.workmark.leave.entity.LeaveAccrualEligibilitySource;
+import com.workmark.leave.entity.LeaveAccrualEligibilityStatus;
 import com.workmark.leave.entity.LeavePolicy;
 import com.workmark.leave.entity.LeavePolicyRoundingMode;
 import com.workmark.leave.entity.LeavePolicyVersion;
@@ -30,6 +33,7 @@ import com.workmark.leave.entity.LeaveTransactionType;
 import com.workmark.leave.entity.LeaveType;
 import com.workmark.leave.repository.LeaveBalanceEntryRepository;
 import com.workmark.leave.repository.LeaveBalanceOperationRepository;
+import com.workmark.leave.repository.LeaveAccrualEligibilityRepository;
 import com.workmark.leave.repository.LeavePolicyVersionRepository;
 import com.workmark.leave.repository.LeavePolicyRepository;
 import com.workmark.leave.repository.LeaveRequestRepository;
@@ -59,6 +63,7 @@ import static com.workmark.leave.entity.LeaveAccrualFrequency.ANNUAL;
 import static com.workmark.leave.entity.LeaveCreditMethod.PERIODIC;
 import static com.workmark.leave.entity.LeaveEligibilityScope.ALL_EMPLOYEES;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(properties = "app.jwt.secret=leave-concurrency-integration-secret-with-more-than-32-characters")
@@ -78,6 +83,8 @@ class LeaveLedgerConcurrencyIntegrationTest {
     @Autowired LeavePolicyVersionRepository policyVersions;
     @Autowired LeaveBalanceEntryRepository entries;
     @Autowired LeaveBalanceOperationRepository operations;
+    @Autowired LeaveAccrualEligibilityRepository accrualEligibility;
+    @Autowired LeaveAccrualEligibilityService accrualEligibilityService;
     @Autowired LeaveRequestRepository requests;
     @Autowired JdbcTemplate jdbc;
     @Autowired LeaveLedgerService ledger;
@@ -183,9 +190,9 @@ class LeaveLedgerConcurrencyIntegrationTest {
         LeaveRequest request = request(BigDecimal.valueOf(4));
         List<Boolean> results = concurrently(
                 () -> ledger.consume(company.getId(), employee.getId(), LeaveType.CASUAL,
-                        BigDecimal.valueOf(4), request.getId(), approver.getId(), "Consume"),
+                        BigDecimal.valueOf(4), request.getId(), currentUser, "Consume"),
                 () -> ledger.consume(company.getId(), employee.getId(), LeaveType.CASUAL,
-                        BigDecimal.valueOf(4), request.getId(), approver.getId(), "Consume"));
+                        BigDecimal.valueOf(4), request.getId(), currentUser, "Consume"));
 
         assertEquals(1, results.stream().filter(Boolean::booleanValue).count());
         assertEquals(1, countTransaction(request.getId(), LeaveTransactionType.CONSUMPTION));
@@ -284,7 +291,7 @@ class LeaveLedgerConcurrencyIntegrationTest {
     void concurrentRestorationIsRecordedOnce() throws Exception {
         LeaveRequest request = request(BigDecimal.valueOf(2));
         ledger.consume(company.getId(), employee.getId(), LeaveType.CASUAL, BigDecimal.valueOf(2),
-                request.getId(), approver.getId(), "Consume");
+                request.getId(), currentUser, "Consume");
 
         List<Boolean> results = concurrently(
                 () -> ledger.restore(company.getId(), employee.getId(), LeaveType.CASUAL,
@@ -301,6 +308,7 @@ class LeaveLedgerConcurrencyIntegrationTest {
     void staleAccrualCalculationsReconcileToCumulativeTargetEvenWhenPostedOutOfOrder() throws Exception {
         Employee eligibleEmployee = newEmployee();
         addEmploymentHistory(eligibleEmployee, LocalDate.of(2024, 1, 1));
+        reconcileEligibility(eligibleEmployee);
         LeavePolicyVersion policy = automaticPolicyVersion();
         LeavePolicyCalendar.PolicyYear year = new LeavePolicyCalendar.PolicyYear(
                 LocalDate.of(2024, 1, 1), LocalDate.of(2024, 12, 31));
@@ -329,6 +337,25 @@ class LeaveLedgerConcurrencyIntegrationTest {
     }
 
     @Test
+    void automaticAccrualIsBlockedForHistoricalEmployeePendingReconciliation() {
+        Employee historicalEmployee = newEmployee();
+        addEmploymentHistory(historicalEmployee, LocalDate.of(2024, 1, 1));
+        LeavePolicyVersion policy = automaticPolicyVersion();
+        LeavePolicyCalendar.PolicyYear year = new LeavePolicyCalendar.PolicyYear(
+                LocalDate.of(2024, 1, 1), LocalDate.of(2024, 12, 31));
+        LeavePolicyCalendar.AccrualPeriod period = new LeavePolicyCalendar.AccrualPeriod(
+                LocalDate.of(2024, 1, 1), LocalDate.of(2024, 1, 31));
+
+        ApiException error = assertThrows(ApiException.class, () -> accrualLedger.postAutomaticAccrual(
+                company.getId(), historicalEmployee.getId(), policy,
+                calculation(policy, year, period, BigDecimal.ONE, BigDecimal.ONE)));
+
+        assertEquals(409, error.getStatus().value());
+        assertEquals(BigDecimal.ZERO.setScale(2), entries.balance(company.getId(), historicalEmployee.getId(),
+                LeaveType.CASUAL.name(), Instant.now()));
+    }
+
+    @Test
     void restorationAfterUnprocessedExpiryDoesNotReturnExpiredLeaveToAvailableBalance() {
         Employee trackedEmployee = newEmployee();
         LeavePolicyVersion policy = versionWithCarryLimit(6);
@@ -340,7 +367,7 @@ class LeaveLedgerConcurrencyIntegrationTest {
                 LeaveType.CASUAL, leaveStart, leaveStart.plusDays(1), BigDecimal.valueOf(2),
                 "Leave cancelled after expiry"));
         ledger.consume(company.getId(), trackedEmployee.getId(), LeaveType.CASUAL, BigDecimal.valueOf(2),
-                leaveRequest.getId(), approver.getId(), "Consume before year end");
+                leaveRequest.getId(), currentUser, "Consume before year end");
         accrualLedger.carryForward(company.getId(), trackedEmployee.getId(), LeaveType.CASUAL,
                 new LeavePolicyCalendar.PolicyYear(LocalDate.of(2024, 1, 1), LocalDate.of(2024, 12, 31)),
                 approver.getId(), "Year-end transfer");
@@ -365,11 +392,12 @@ class LeaveLedgerConcurrencyIntegrationTest {
         Employee trackedEmployee = newEmployee();
         LocalDate joiningDate = LocalDate.now().minusYears(1);
         addEmploymentHistory(trackedEmployee, joiningDate);
+        reconcileEligibility(trackedEmployee);
         LeavePolicyVersion policy = automaticPolicyVersion(true);
         LeaveRequest leaveRequest = request(trackedEmployee, BigDecimal.valueOf(2));
         accrualLedger.postConsumption(company.getId(), trackedEmployee.getId(), LeaveType.CASUAL,
                 BigDecimal.valueOf(2), leaveRequest.getId(), approver.getId(), "Create eligible debt",
-                policy, true);
+                policy, true, new BigDecimal("-2.00"));
 
         LocalDate today = LocalDate.now();
         LeavePolicyCalendar.PolicyYear year = LeavePolicyCalendar.yearContaining(policy, today);
@@ -429,13 +457,14 @@ class LeaveLedgerConcurrencyIntegrationTest {
 
     @Test
     void legacyNegativeBalancePolicyOverridesMissingOrStaleVersionSnapshots() {
-        basePolicy.update(BigDecimal.TEN, BigDecimal.ZERO, 0, true, true);
+        basePolicy.update(BigDecimal.TEN, BigDecimal.ZERO, 0, true,
+                new BigDecimal("-2.00"), "Recover approved negative leave through future accrual", true);
         policies.saveAndFlush(basePolicy);
         automaticPolicyVersion();
         LeaveRequest leaveRequest = request(BigDecimal.valueOf(6));
 
         ledger.consume(company.getId(), employee.getId(), LeaveType.CASUAL, BigDecimal.valueOf(6),
-                leaveRequest.getId(), approver.getId(), "Use configured negative balance");
+                leaveRequest.getId(), currentUser, "Use configured negative balance");
         ledger.addTransaction(company.getId(), currentUser, new LeaveBalanceTransactionRequest(
                 employee.getId(), LeaveType.CASUAL, LeaveTransactionType.MANUAL_ADJUSTMENT,
                 BigDecimal.valueOf(-1), "Manual debit under configured negative balance policy"));
@@ -596,8 +625,19 @@ class LeaveLedgerConcurrencyIntegrationTest {
 
     private Employee newEmployee() {
         String suffix = UUID.randomUUID().toString();
-        return employees.save(new Employee(company.getId(), "E-" + suffix, "Tracked", "Person",
+        Employee created = employees.save(new Employee(company.getId(), "E-" + suffix, "Tracked", "Person",
                 "tracked-" + suffix + "@example.com", null, null, null, null, LocalDate.of(2024, 1, 1)));
+        for (LeaveType leaveType : List.of(LeaveType.CASUAL, LeaveType.SICK, LeaveType.EARNED)) {
+            accrualEligibility.saveAndFlush(new LeaveAccrualEligibility(company.getId(), created.getId(), leaveType,
+                    LeaveAccrualEligibilityStatus.PENDING, LeaveAccrualEligibilitySource.LEGACY_BACKFILL,
+                    "Historical employee requires authorized reconciliation"));
+        }
+        return created;
+    }
+
+    private void reconcileEligibility(Employee target) {
+        accrualEligibilityService.markReconciled(company.getId(), target.getId(), LeaveType.CASUAL,
+                approver.getId(), "Integration test explicitly authorizes eligible accrual");
     }
 
     private LeavePolicyVersion versionWithCarryLimit(int expiryMonths) {
@@ -618,8 +658,11 @@ class LeaveLedgerConcurrencyIntegrationTest {
                 LeaveType.CASUAL, 1, BigDecimal.TEN, ANNUAL, PERIODIC, true,
                 LeavePolicyYearType.CALENDAR, 1, 1, LocalDate.of(2024, 1, 1), null,
                 LeaveJoiningDateRule.PRORATE, null, null, LeavePolicyRoundingMode.HALF_UP, 2,
-                null, BigDecimal.ZERO, 0, allowNegativeBalance, false, false,
-                ALL_EMPLOYEES, true, true, approver.getId()));
+                null, BigDecimal.ZERO, 0, allowNegativeBalance, false, false, ALL_EMPLOYEES,
+                com.workmark.leave.entity.LeaveExcessEntitlementTreatment.UNSPECIFIED, null,
+                allowNegativeBalance ? new BigDecimal("-2.00") : null,
+                allowNegativeBalance ? "Recover approved negative leave through future accrual" : null,
+                true, true, approver.getId()));
     }
 
     private LeavePolicyVersion monthlyAutomaticPolicyVersion() {

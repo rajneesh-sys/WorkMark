@@ -72,6 +72,7 @@ public class LeaveLedgerService {
     public LeavePolicyView setPolicy(UUID companyId, CurrentUser actor, LeaveType leaveType,
                                     LeavePolicyRequest request) {
         requireCompanyStaff(companyId, actor);
+        validateNegativeBalanceTerms(request);
         if (request.carryForwardExpiryMonths() != 0) {
             throw new ApiException(HttpStatus.BAD_REQUEST,
                     "Carry-forward expiry is not supported; configure 0 months");
@@ -79,9 +80,11 @@ public class LeaveLedgerService {
         LeavePolicy policy = policies.findByCompanyIdAndLeaveType(companyId, leaveType)
                 .orElseGet(() -> new LeavePolicy(companyId, leaveType, request.annualAllocationDays(),
                         request.carryForwardLimitDays(), request.carryForwardExpiryMonths(),
-                        request.allowNegativeBalance(), request.active()));
+                        request.allowNegativeBalance(), request.negativeBalanceFloorDays(),
+                        request.negativeBalanceRecoveryTerms(), request.active()));
         policy.update(request.annualAllocationDays(), request.carryForwardLimitDays(),
-                request.carryForwardExpiryMonths(), request.allowNegativeBalance(), request.active());
+                request.carryForwardExpiryMonths(), request.allowNegativeBalance(),
+                request.negativeBalanceFloorDays(), request.negativeBalanceRecoveryTerms(), request.active());
         return policyView(policies.save(policy));
     }
 
@@ -105,13 +108,11 @@ public class LeaveLedgerService {
         Instant now = clock.instant();
         BigDecimal updatedBalance = balance(companyId, employee.getId(), request.leaveType(), now)
                 .add(request.deltaDays());
-        if (updatedBalance.signum() < 0 && !policy.isAllowNegativeBalance()) {
-            throw new ApiException(HttpStatus.CONFLICT, "The transaction would create a negative leave balance");
-        }
+        validateNegativeBalance(updatedBalance, policy);
         LeaveBalanceEntry entry = accrualLedger.postManualTransaction(companyId, employee.getId(),
                 request.leaveType(), request.transactionType(), request.deltaDays(), null, actor.getId(),
                 request.reason(), effectivePolicyVersion(companyId, request.leaveType(), now),
-                policy.isAllowNegativeBalance());
+                policy.isAllowNegativeBalance(), policy.getNegativeBalanceFloorDays());
         return entryView(entry);
     }
 
@@ -140,8 +141,9 @@ public class LeaveLedgerService {
 
     @Transactional
     public void consume(UUID companyId, UUID employeeId, LeaveType leaveType, BigDecimal days,
-                        UUID requestId, UUID actorId, String reason) {
+                        UUID requestId, CurrentUser actor, String reason) {
         if (leaveType == LeaveType.UNPAID) return;
+        accessPolicy.requireTenant(companyId, actor);
         employees.findForUpdateByIdAndCompanyId(employeeId, companyId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Employee not found"));
         if (entries.existsByLeaveRequestIdAndTransactionType(requestId, LeaveTransactionType.CONSUMPTION)) {
@@ -149,12 +151,15 @@ public class LeaveLedgerService {
         }
         LeavePolicy policy = requireActivePolicy(companyId, leaveType);
         BigDecimal remaining = balance(companyId, employeeId, leaveType, clock.instant()).subtract(days);
-        if (remaining.signum() < 0 && !policy.isAllowNegativeBalance()) {
-            throw new ApiException(HttpStatus.CONFLICT, "Insufficient leave balance");
+        validateNegativeBalance(remaining, policy);
+        if (remaining.signum() < 0 && actor.getRole() != UserRole.COMPANY_ADMIN
+                && actor.getRole() != UserRole.HR) {
+            throw new ApiException(HttpStatus.FORBIDDEN,
+                    "Only HR or a company administrator can approve leave below zero");
         }
-        accrualLedger.postConsumption(companyId, employeeId, leaveType, days, requestId, actorId,
+        accrualLedger.postConsumption(companyId, employeeId, leaveType, days, requestId, actor.getId(),
                 reason, effectivePolicyVersion(companyId, leaveType, clock.instant()),
-                policy.isAllowNegativeBalance());
+                policy.isAllowNegativeBalance(), policy.getNegativeBalanceFloorDays());
     }
 
     @Transactional
@@ -234,7 +239,9 @@ public class LeaveLedgerService {
                 policy == null ? BigDecimal.ZERO : policy.getAnnualAllocationDays(),
                 policy == null ? BigDecimal.ZERO : policy.getCarryForwardLimitDays(),
                 policy == null ? 0 : policy.getCarryForwardExpiryMonths(),
-                policy != null && policy.isAllowNegativeBalance());
+                policy != null && policy.isAllowNegativeBalance(),
+                policy == null ? null : policy.getNegativeBalanceFloorDays(),
+                policy == null ? null : policy.getNegativeBalanceRecoveryTerms());
     }
 
     private void requireCompanyStaff(UUID companyId, CurrentUser actor) {
@@ -247,7 +254,37 @@ public class LeaveLedgerService {
     private LeavePolicyView policyView(LeavePolicy policy) {
         return new LeavePolicyView(policy.getId(), policy.getCompanyId(), policy.getLeaveType(),
                 policy.getAnnualAllocationDays(), policy.getCarryForwardLimitDays(),
-                policy.getCarryForwardExpiryMonths(), policy.isAllowNegativeBalance(), policy.isActive());
+                policy.getCarryForwardExpiryMonths(), policy.isAllowNegativeBalance(),
+                policy.getNegativeBalanceFloorDays(), policy.getNegativeBalanceRecoveryTerms(),
+                policy.isActive());
+    }
+
+    private void validateNegativeBalanceTerms(LeavePolicyRequest request) {
+        if (request.allowNegativeBalance()
+                && (request.negativeBalanceFloorDays() == null
+                    || request.negativeBalanceFloorDays().signum() >= 0
+                    || request.negativeBalanceRecoveryTerms() == null
+                    || request.negativeBalanceRecoveryTerms().isBlank())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST,
+                    "Negative balances require a numeric floor and employee-visible recovery terms");
+        }
+        if (!request.allowNegativeBalance()
+                && (request.negativeBalanceFloorDays() != null
+                    || request.negativeBalanceRecoveryTerms() != null)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST,
+                    "Negative-balance controls must be omitted when negative balances are disabled");
+        }
+    }
+
+    private void validateNegativeBalance(BigDecimal updatedBalance, LeavePolicy policy) {
+        BigDecimal floor = policy.isAllowNegativeBalance()
+                ? policy.getNegativeBalanceFloorDays() : BigDecimal.ZERO;
+        if (floor == null || updatedBalance.compareTo(floor) < 0) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                    updatedBalance.signum() < 0
+                            ? "The transaction exceeds the configured negative leave balance floor"
+                            : "Insufficient leave balance");
+        }
     }
 
     private LeaveBalanceEntryView entryView(LeaveBalanceEntry entry) {
