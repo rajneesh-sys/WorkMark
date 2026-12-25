@@ -182,4 +182,50 @@ public interface LeaveBalanceEntryRepository extends JpaRepository<LeaveBalanceE
             @Param("companyId") UUID companyId, @Param("employeeId") UUID employeeId,
             @Param("leaveType") String leaveType, @Param("policyYearStart") java.time.LocalDate policyYearStart,
             @Param("asOf") Instant asOf);
+
+    /** Policy years that still hold tracked accrual lots not yet retired by a year-end carry-forward. */
+    @Query(value = """
+            select distinct source.policy_year_start as policyYearStart, source.policy_version_id as policyVersionId
+            from leave_balance_entries source
+            where source.company_id = :companyId and source.employee_id = :employeeId
+              and source.leave_type = :leaveType
+              and source.transaction_type in ('ALLOCATION', 'ACCRUAL')
+              and source.operation_id is not null
+              and source.policy_year_start is not null
+              and not exists (
+                  select 1 from leave_balance_source_lot_retirements retirement
+                  where retirement.company_id = source.company_id
+                    and retirement.source_entry_id = source.id
+              )
+            order by source.policy_year_start
+            """, nativeQuery = true)
+    java.util.List<UnretiredPolicyYear> findUnretiredAccrualLotYears(
+            @Param("companyId") UUID companyId, @Param("employeeId") UUID employeeId,
+            @Param("leaveType") String leaveType);
+
+    @Query(value = """
+            select exists (
+                select 1 from leave_balance_entries lot
+                where lot.company_id = :companyId and lot.employee_id = :employeeId
+                  and lot.leave_type = :leaveType
+                  and lot.transaction_type = 'CARRY_FORWARD'
+                  and lot.expires_at is not null and lot.expires_at <= :asOf
+                  and lot.effective_at <= :asOf
+                  and not exists (
+                      select 1 from leave_balance_entries expiry
+                      where expiry.company_id = lot.company_id
+                        and expiry.related_entry_id = lot.id
+                        and expiry.transaction_type = 'EXPIRY'
+                  )
+            )
+            """, nativeQuery = true)
+    boolean hasUnexpiredDueCarryForward(@Param("companyId") UUID companyId,
+                                        @Param("employeeId") UUID employeeId,
+                                        @Param("leaveType") String leaveType,
+                                        @Param("asOf") Instant asOf);
+
+    interface UnretiredPolicyYear {
+        java.time.LocalDate getPolicyYearStart();
+        UUID getPolicyVersionId();
+    }
 }

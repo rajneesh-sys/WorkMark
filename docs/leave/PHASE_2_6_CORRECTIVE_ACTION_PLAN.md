@@ -10,9 +10,10 @@ the original plan is retained as a traceable record of the approved scope.
 - **Implemented plan items:** G01 versioned-policy lifecycle controls, G02
   employee/type eligibility and reconciliation-review gates, G13 Swagger
   documentation correction, and G18 consolidated decision record.
-- **Remaining gaps:** 14 of the original 18 confirmed gaps remain open.
-  G03–G12 and G14–G17 are not represented as Phase 2.6 deliverables unless
-  noted in the implementation report.
+- **Original 18-gap inventory:** G01, G02, G13, and G18 are closed. The
+  remaining 14 gaps (G03–G12 and G14–G17) are still open; G04–G06 now have
+  substantial Phase 3 implementation, but are not marked closed until the
+  remaining recovery, concurrency, and acceptance evidence is complete.
 - **Phase 3 development prerequisites:** 0 outstanding. Recommendation is
   GO to begin Phase 3 development only in disabled/dry-run mode after
   separate authorization. The accrual worker itself is not implemented.
@@ -21,6 +22,16 @@ the original plan is retained as a traceable record of the approved scope.
   coordination/operations, G06 carry-forward/expiry orchestration, and G17
   authorized migration/data rehearsal. G03 may be avoided only for a
   restricted verified-new-hire-only pilot that excludes historical cohorts.
+- **Phase 3.3 evidence update:** isolated PostgreSQL 17.12 tests passed for
+  separate-JVM tenant claim races with two/three replicas, pre-commit claim
+  rollback, committed claim takeover, and stale renewal rejection. Independent
+  application JVMs also evaluated 1,000 and 10,000 synthetic employees in
+  DRY_RUN with zero ledger changes. Ledger-transaction interruption, uncertain
+  commit retry, stale ledger writes, independent lifecycle races, and
+  execute-path workload remain unverified; Phase 3 acceptance is NO-GO.
+- **18-gap status:** closed = 4 (G01, G02, G13, G18); implementation/acceptance
+  open = 14 (G03–G12, G14–G17). Deferred Phase 4/5 packages are not counted as
+  completed Phase 3 work.
 - **Revised GAP 4 criteria score:** 64.7% (17 complete, 10 partial, 7 missing,
   0 regressions of 34); the original planning baseline was 60.3%.
 - **Automatic allocation remains disabled.** The V25 database guard is

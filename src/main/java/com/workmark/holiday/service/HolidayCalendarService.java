@@ -13,6 +13,8 @@ import com.workmark.employee.repository.EmployeeRepository;
 import com.workmark.common.exception.ApiException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,10 +29,10 @@ import java.util.stream.Collectors;
  * Enforces business rules: immutability of published calendars, tenant isolation, employee ownership verification.
  */
 @Service
-@Slf4j
 @RequiredArgsConstructor
 @Transactional
 public class HolidayCalendarService {
+    private static final Logger log = LoggerFactory.getLogger(HolidayCalendarService.class);
 
     private final HolidayCalendarRepository calendarRepository;
     private final HolidayRepository holidayRepository;

@@ -10,9 +10,13 @@ import com.workmark.company.entity.CompanyStatus;
 import com.workmark.company.repository.CompanyRepository;
 import com.workmark.security.CurrentUser;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.UUID;
 import java.time.DateTimeException;
 import java.time.ZoneId;
@@ -22,12 +26,20 @@ public class CompanyService {
     private final CompanyRepository companies;
     private final CompanyStatusHistoryWriter statusHistory;
     private final UserAccountRepository users;
+    private final JdbcTemplate jdbc;
 
+    @Autowired
     public CompanyService(CompanyRepository companies, CompanyStatusHistoryWriter statusHistory,
                           UserAccountRepository users) {
+        this(companies, statusHistory, users, null);
+    }
+
+    public CompanyService(CompanyRepository companies, CompanyStatusHistoryWriter statusHistory,
+                          UserAccountRepository users, JdbcTemplate jdbc) {
         this.companies = companies;
         this.statusHistory = statusHistory;
         this.users = users;
+        this.jdbc = jdbc;
     }
 
     @Transactional(readOnly = true)
@@ -77,6 +89,9 @@ public class CompanyService {
         if (status != CompanyStatus.ACTIVE) users.invalidateCompanyTokens(companyId);
         statusHistory.record(companyId, actor.getId(), previous, status, reason.trim());
         company.setStatus(status);
+        if (jdbc != null && status == CompanyStatus.ARCHIVED) {
+            disableAccrualFromArchivedEffectiveDate(companyId, actor.getId(), reason.trim());
+        }
         return view(company);
     }
 
@@ -84,6 +99,38 @@ public class CompanyService {
         return companies.findById(id)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Company not found"));
     }
+
+    private void disableAccrualFromArchivedEffectiveDate(UUID companyId, UUID actorId, String reason) {
+        Instant now = Instant.now();
+        jdbc.update("""
+                insert into leave_accrual_tenant_controls
+                    (company_id, processing_mode, reason, authorized_by, effective_at,
+                     row_version, created_at, updated_at)
+                values (?, 'DISABLED', ?, ?, ?, 0, ?, ?)
+                on conflict (company_id) do update set
+                    processing_mode = 'DISABLED',
+                    reason = excluded.reason,
+                    authorized_by = excluded.authorized_by,
+                    effective_at = excluded.effective_at,
+                    row_version = leave_accrual_tenant_controls.row_version + 1,
+                    updated_at = excluded.updated_at
+                """, companyId, "Company archived; automatic accrual is permanently disabled: " + reason,
+                actorId, Timestamp.from(now), Timestamp.from(now), Timestamp.from(now));
+        jdbc.update("""
+                insert into leave_accrual_tenant_control_events
+                    (id, company_id, previous_mode, new_mode, actor_id, reason, effective_at, created_at, updated_at)
+                values (?, ?, null, 'DISABLED', ?, ?, ?, ?, ?)
+                """, UUID.randomUUID(), companyId, actorId,
+                "Company archived; future accrual and restoring an archive do not resume allocation",
+                Timestamp.from(now), Timestamp.from(now), Timestamp.from(now));
+        jdbc.update("""
+                update leave_accrual_tenant_claims
+                set halted = true, lease_run_id = null, lease_expires_at = null,
+                    row_version = row_version + 1, updated_at = ?
+                where company_id = ?
+                """, Timestamp.from(now), companyId);
+    }
+
     private CompanyView view(Company c) {
         return new CompanyView(c.getId(), c.getCompanyName(), c.getEmail(), c.getPhone(), c.getAddress(),
                 c.getTimeZoneId(), c.getStatus(), c.getCreatedAt(), c.getUpdatedAt());
