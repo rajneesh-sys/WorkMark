@@ -82,3 +82,38 @@ production allocation or reconciliation apply in this phase.
 - If a process is terminated, wait for lease expiry or explicitly resume only after investigation.
 - Never alter `lease_run_id`, operation keys or ledger rows directly to repair work.
 - Independent replicas must revalidate eligibility inside the employee/ledger transaction.
+
+## Isolated Phase 3.3 acceptance harness
+
+Run only against a disposable test database. The harness starts independent
+application JVMs, and the PostgreSQL test user must be allowed to create and
+drop per-test databases. It does not contact production or enable allocation.
+
+```powershell
+$env:WORKMARK_TEST_POSTGRES_PORT = "55433"
+.\scripts\test-postgres.ps1 -Phase33Acceptance
+```
+
+The script starts a uniquely named Compose project from
+`docker-compose.integration.yml`, defaults to PostgreSQL 17, exports
+test-only credentials to the test process, runs these opt-in Gradle tasks,
+and removes the Compose project and its volume in `finally`:
+
+- `phase33ReplicaAcceptance`
+- `phase33WorkloadAcceptance`
+
+Set `WORKMARK_TEST_POSTGRES_IMAGE` to `postgres:15-alpine` or
+`postgres:17-alpine` before running to exercise the corresponding major
+version. The Phase 3.3 reports record the exact environment used for the
+evidence in this branch. Do not run two harness instances on the same
+published host port.
+
+The replica harness currently demonstrates atomic tenant-claim contention,
+pre-commit claim rollback, post-commit claim survival, expired-lease takeover,
+and stale renewal rejection. It does **not** establish stale-worker fencing
+for ledger writes, database connection interruption, or uncertain ledger
+commit recovery. A claim lease or scheduler audit run may change in DRY_RUN;
+the mode must not create ledger operations/entries, change employee balances,
+advance the employee cursor, or mark entitlement lifecycle operations complete.
+Use the workload report's results and limitations; do not treat DRY_RUN
+throughput as execute-path capacity or release evidence.

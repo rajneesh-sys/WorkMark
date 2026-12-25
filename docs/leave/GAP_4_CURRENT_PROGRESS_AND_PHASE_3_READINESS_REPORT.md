@@ -6,9 +6,19 @@
 - An atomic tenant-claim defect was found and corrected with PostgreSQL `FOR UPDATE SKIP LOCKED`
   plus locked update/returning and lease recheck.
 - PostgreSQL 15 and 17 pass 365 tests across 46 suites.
-- Independent application replicas were not fully proven as separate OS/container worker processes.
-- 1,000/10,000-employee application workload, process interruption and post-commit recovery
-  evidence remain incomplete.
+- Independent PostgreSQL 17 acceptance passed for two/three separate application JVMs
+  contending for the same tenant, pre-commit claim rollback, committed claim takeover, and
+  stale lease renewal rejection. The workers had distinct OS PIDs and PostgreSQL backend PIDs.
+- Three separate application JVMs completed a synthetic scheduler `DRY_RUN` workload at
+  1,000 employees (37.288 s, 26.82 employees/s) and 10,000 employees (420.747 s,
+  23.77 employees/s). Neither workload posted ledger operations/entries.
+- Ledger-transaction interruption, uncertain commit retry, stale ledger mutation, connection
+  interruption, independent carry/expiry/deferred-release races, and lifecycle races remain
+  untested. The workload is dry-run only and does not establish execute-path capacity.
+- The original 18-gap inventory remains 4 closed (G01, G02, G13, G18) and 14 open
+  (G03–G12, G14–G17). G04–G06 have significant code implementation but remain acceptance-open.
+- The 34-checkpoint score is 64.7% (15 complete, 14 partial, 4 missing, 1 regression);
+  deferred Phase 4/5 packages are not treated as Phase 3 completions.
 - Phase 3.3 final acceptance: NO-GO.
 - Phase 4 development: NO-GO.
 - Production enablement: NO-GO.
@@ -238,9 +248,9 @@ semantics, and no new waiting period on reactivation. See §10.
 | 16 | UNPAID never credited as paid leave | COMPLETE | Calculator status `UNPAID_EXCLUDED`; ledger rejects UNPAID; migration constraints enforce zero paid entitlement. |
 | 17 | Employee creation records employment eligibility | COMPLETE | `EmployeeService.create` and `EmployeeEmploymentService.registerHire` run transactionally. |
 | 18 | Bulk-imported employees record hire/eligibility | COMPLETE | `EmployeeImportService.createEmployees` saves employees then calls `registerHire` in the import transaction. |
-| 19 | Recurring/new-year accrual scheduler and missed-period recovery | MISSING | `postAutomaticAccrual` is a callable service only; no leave scheduler/worker or missed-period processor exists. |
-| 20 | Distributed job claiming, bounded tenant batches, failure isolation and metrics | MISSING | Employee-level posting is serialized, but no job-run/claim table, tenant batch loop, retry state, failure dashboard or accrual metrics exist. |
-| 21 | Due expiry/carry-forward worker before balance use | MISSING | Expiry service exists; no scheduler invokes it. Existing balance logic protects expired tracked lots, but auditable expiry posting still needs recovery processing. |
+| 19 | Recurring/new-year accrual scheduler and missed-period recovery | PARTIALLY IMPLEMENTED | V26 due-period scheduler and chronological lookback exist; due-period discovery is exercised through DRY_RUN at scale. Execute-path missed-period catch-up after ledger interruption is not independently accepted. |
+| 20 | Distributed job claiming, bounded tenant batches, failure isolation and metrics | PARTIALLY IMPLEMENTED | V26 tenant claims, bounded employee paging, retry state, metrics, and atomic claim/update/returning exist. Separate JVM tests cover claim races and claim recovery, not ledger-write recovery, stale ledger writes, connection interruption, or full lifecycle races. |
+| 21 | Due expiry/carry-forward worker before balance use | PARTIALLY IMPLEMENTED | V27/V28 provenance/lifecycle services and scheduler orchestration exist. FEFO/expiry/release foundations are covered by PostgreSQL tests, but independent-process carry/expiry/deferred-release races and execute-path downtime recovery remain unverified. |
 | 22 | Holiday calendar assignment and employee eligibility integration | MISSING | V19 calendar/assignment module exists; no GAP 4 service reads assignments to allocate holidays or determine leave entitlement. |
 | 23 | Optional/floating holiday entitlement and prorating | MISSING | No floating-holiday entitlement/transaction model or allocation logic found. |
 | 24 | Public holiday/weekend/attendance/reporting interaction | PARTIALLY IMPLEMENTED | Existing leave requests continue inclusive calendar-day counting (including weekends/holidays); no new holiday-aware working-day behavior was introduced. |
@@ -249,7 +259,7 @@ semantics, and no new waiting period on reactivation. See §10.
 | 27 | Additive migrations preserve existing policy/ledger; historical migrations unchanged | COMPLETE | V22-V24 additive; V21-to-current migration regression preserves a manual ledger entry and legacy policy row. No V1-V21 file changed. |
 | 28 | Boot 4 migration preserves schema/API/security behavior | COMPLETE | Boot 4.2.1 merged; full backend build/test, migration/schema validation and production image succeeded. |
 | 29 | PostgreSQL 15/17 CI compatibility | COMPLETE | Latest backend CI run #115 passed both `build-test (15)` and `build-test (17)` and asserted all configured integration suites ran. |
-| 30 | Full requested edge-case test matrix | PARTIALLY IMPLEMENTED | 345 tests pass; key proration, ledger, migration and import paths are covered. Not every prompt case (for example all timezone/status/history/holiday permutations and production rehearsal) has a dedicated test. |
+| 30 | Full requested edge-case test matrix | PARTIALLY IMPLEMENTED | Prior Phase 3 baseline reported 365 tests on PostgreSQL 15/17; Phase 3.3 adds separate-JVM claim/recovery and 1k/10k DRY_RUN workload tests. Ledger transaction interruption, uncertain commit retry, cross-process lifecycle races and execute-path load remain untested. |
 | 31 | Dependency scan scopes/gate/current vulnerability status | COMPLETE | Current build scans production and test runtime, includes test groups, keeps CVSS 7.0 gate; latest CI JSON has 176 dependencies, zero vulnerability matches. |
 | 32 | OpenAPI/Swagger documentation matches current backend packaging | REGRESSION DETECTED | Backend uses `springdoc-openapi-starter-webmvc-api:3.3.0`, not the UI starter; merged frontend docs now claim interactive UI is packaged. |
 | 33 | Existing production balance review and authorized rollout rehearsal | MISSING | No production data was accessed (correctly); no read-only production-compatible reconciliation rehearsal or approval exists. |
@@ -260,10 +270,10 @@ semantics, and no new waiting period on reactivation. See §10.
 | Status | Count | Points |
 |---|---:|---:|
 | COMPLETE | 15 | 15 |
-| PARTIALLY IMPLEMENTED | 11 | 5.5 |
-| MISSING | 7 | 0 |
+| PARTIALLY IMPLEMENTED | 14 | 7 |
+| MISSING | 4 | 0 |
 | REGRESSION DETECTED | 1 | 0 |
-| **Total** | **34** | **20.5 / 34 = 60.3%** |
+| **Total** | **34** | **22 / 34 = 64.7%** |
 
 ## 5. Phase 1 policy and migration audit
 

@@ -1,3 +1,7 @@
+param(
+    [switch]$Phase33Acceptance
+)
+
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -25,7 +29,11 @@ try {
         throw "Unable to start the isolated PostgreSQL integration service."
     }
 
-    & .\gradlew.bat clean test bootJar --no-daemon
+    if ($Phase33Acceptance) {
+        & .\gradlew.bat phase33ReplicaAcceptance phase33WorkloadAcceptance --no-daemon --console=plain
+    } else {
+        & .\gradlew.bat clean test bootJar --no-daemon
+    }
     $exitCode = $LASTEXITCODE
 }
 catch {
