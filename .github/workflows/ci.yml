@@ -87,7 +87,7 @@ jobs:
               "com.workmark.auth.service.PasswordResetBoundaryHttpIntegrationTest": 7,
               "com.workmark.auth.service.PasswordResetRequestQueueIntegrationTest": 25,
               "com.workmark.company.CompanyOnboardingIntegrationTest": 21,
-              "com.workmark.leave.service.LeaveLedgerConcurrencyIntegrationTest": 12,
+              "com.workmark.leave.service.LeaveLedgerConcurrencyIntegrationTest": 14,
               "com.workmark.leave.scheduler.LeaveAccrualDuePeriodDiscoveryTest": 4,
               "com.workmark.leave.scheduler.LeaveAccrualSchedulerSafetyIntegrationTest": 3,
               "com.workmark.employee.importing.EmployeeImportIntegrationTest": 15,

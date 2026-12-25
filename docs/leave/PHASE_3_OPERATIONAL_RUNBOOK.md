@@ -64,3 +64,13 @@ The scheduler has no singleton requirement. Tenants are claimed by database leas
 operation uniqueness prevents duplicate credits. Restarting a replica does not advance
 entitlement checkpoints; dry-run never advances entitlement completion. Do not enable
 production allocation or reconciliation apply in this phase.
+
+## Deferred entitlement
+
+- Deferred lot creation is transactionally part of a credited accrual where the maximum balance
+  requires partial credit.
+- Deferred entitlement does not increase available balance.
+- Release requires active company/employment, reconciled eligibility and positive capacity.
+- The earliest-expiring deferred lot releases first.
+- Expired deferred lots are state-expired and never released.
+- Dry-run creates no deferred lots, release credits or deferred expiry events.

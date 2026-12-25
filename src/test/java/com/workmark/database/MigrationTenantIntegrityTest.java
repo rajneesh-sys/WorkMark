@@ -60,7 +60,7 @@ class MigrationTenantIntegrityTest {
                 .dataSource(POSTGRES.jdbcUrl(), POSTGRES.username(), POSTGRES.password())
                 .schemas(schema).load();
         upgraded.migrate();
-        assertEquals(MigrationVersion.fromVersion("27"), upgraded.info().current().getVersion());
+        assertEquals(MigrationVersion.fromVersion("28"), upgraded.info().current().getVersion());
         UUID event = UUID.randomUUID();
         jdbc.update("""
                 insert into export_upgrade.report_export_audit_events(id, request_id, company_id, actor_id, actor_role,
@@ -232,7 +232,7 @@ class MigrationTenantIntegrityTest {
                 .load();
         upgraded.migrate();
 
-        assertEquals(MigrationVersion.fromVersion("27"), upgraded.info().current().getVersion());
+        assertEquals(MigrationVersion.fromVersion("28"), upgraded.info().current().getVersion());
         assertEquals(1, jdbc.queryForObject(
                 "select count(*) from leave_balance_entries where id = ? and delta_days = 7.50",
                 Integer.class, ledgerEntry));

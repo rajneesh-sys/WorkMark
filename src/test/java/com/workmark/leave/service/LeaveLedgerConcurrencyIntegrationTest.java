@@ -89,6 +89,7 @@ class LeaveLedgerConcurrencyIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired LeaveLedgerService ledger;
     @Autowired LeaveAccrualLedgerService accrualLedger;
+    @Autowired LeaveDeferredEntitlementService deferredEntitlement;
     @Autowired LeaveEntitlementPreviewService entitlementPreviews;
     @Autowired LeaveService leaveService;
 
@@ -354,6 +355,112 @@ class LeaveLedgerConcurrencyIntegrationTest {
         assertEquals(1, results.stream().filter(Boolean::booleanValue).count());
         assertEquals(1, countTransaction(request.getId(), LeaveTransactionType.RESTORATION));
         assertEquals(BigDecimal.valueOf(5).setScale(2), balance());
+    }
+
+    @Test
+    void deferredEntitlementIsCreatedReleasedAndNeverDuplicatesAvailableBalance() throws Exception {
+        Employee eligibleEmployee = newEmployee();
+        addEmploymentHistory(eligibleEmployee, LocalDate.of(2024, 1, 1));
+        reconcileEligibility(eligibleEmployee);
+        LeavePolicyVersion policy = deferredPolicyVersion();
+        LeavePolicyCalendar.PolicyYear year = new LeavePolicyCalendar.PolicyYear(
+                LocalDate.of(2024, 1, 1), LocalDate.of(2024, 12, 31));
+        LeavePolicyCalendar.AccrualPeriod period = new LeavePolicyCalendar.AccrualPeriod(
+                LocalDate.of(2024, 1, 1), LocalDate.of(2024, 1, 31));
+        LeaveEntitlementCalculator.Calculation calculation =
+                new LeaveEntitlementCalculator.Calculation(policy.getId(), year, period,
+                        31, 366, new BigDecimal("15.00"), new BigDecimal("15.00"),
+                        BigDecimal.ZERO, new BigDecimal("15.00"), new BigDecimal("15.00"),
+                        new BigDecimal("15.00"), new BigDecimal("5.00"), true, false,
+                        LeaveEntitlementCalculator.ResultStatus.CALCULATED);
+
+        accrualLedger.postAutomaticAccrual(company.getId(), eligibleEmployee.getId(),
+                policy, calculation);
+
+        assertEquals(new BigDecimal("10.00"), entries.balance(company.getId(),
+                eligibleEmployee.getId(), LeaveType.CASUAL.name(), Instant.now()));
+        assertEquals(1, jdbc.queryForObject("""
+                select count(*) from leave_deferred_entitlements
+                where company_id = ? and employee_id = ? and leave_type = 'CASUAL'
+                  and state = 'AVAILABLE' and remaining_amount = 5.00
+                """, Integer.class, company.getId(), eligibleEmployee.getId()));
+
+        LeaveRequest request = request(eligibleEmployee, BigDecimal.valueOf(2));
+        accrualLedger.postConsumption(company.getId(), eligibleEmployee.getId(), LeaveType.CASUAL,
+                BigDecimal.valueOf(2), request.getId(), approver.getId(), "Create capacity",
+                policy, false, BigDecimal.ZERO);
+        int released = deferredEntitlement.releaseEligible(company.getId(),
+                eligibleEmployee.getId(), LeaveType.CASUAL, null,
+                LocalDate.now(), approver.getId());
+
+        assertEquals(1, released);
+        assertEquals(new BigDecimal("10.00"), entries.balance(company.getId(),
+                eligibleEmployee.getId(), LeaveType.CASUAL.name(), Instant.now()));
+        assertEquals(new BigDecimal("3.00"), jdbc.queryForObject("""
+                select remaining_amount from leave_deferred_entitlements
+                where company_id = ? and employee_id = ? and leave_type = 'CASUAL'
+                """, BigDecimal.class, company.getId(), eligibleEmployee.getId()));
+    }
+
+    @Test
+    void concurrentDeferredReleaseCanOnlyPostOneDeterministicRelease() throws Exception {
+        Employee eligibleEmployee = newEmployee();
+        addEmploymentHistory(eligibleEmployee, LocalDate.of(2024, 1, 1));
+        reconcileEligibility(eligibleEmployee);
+        LeavePolicyVersion policy = deferredPolicyVersion();
+        entries.saveAndFlush(new LeaveBalanceEntry(company.getId(), eligibleEmployee.getId(),
+                LeaveType.CASUAL, LeaveTransactionType.ALLOCATION, BigDecimal.valueOf(2),
+                null, approver.getId(), "Create available balance",
+                Instant.now().minusSeconds(10), null));
+
+        jdbc.update("""
+                insert into leave_deferred_entitlements
+                    (id, company_id, employee_id, leave_type, policy_version_id, policy_year_start,
+                     effective_at, expires_at, earned_amount, remaining_amount, released_amount,
+                     expired_amount, state, creation_operation_id, carry_forward_policy,
+                     carry_forward_remaining, row_version, created_at, updated_at)
+                values (?, ?, ?, 'CASUAL', ?, '2024-01-01', now(), null, 5.00, 5.00, 0.00,
+                        0.00, 'AVAILABLE', ?, false, 0.00, 0, now(), now())
+                """, UUID.randomUUID(), company.getId(), eligibleEmployee.getId(), policy.getId(),
+                UUID.randomUUID());
+
+        List<Boolean> results = concurrently(
+                () -> deferredEntitlement.releaseEligible(company.getId(), eligibleEmployee.getId(),
+                        LeaveType.CASUAL, null, LocalDate.now(), approver.getId()),
+                () -> deferredEntitlement.releaseEligible(company.getId(), eligibleEmployee.getId(),
+                        LeaveType.CASUAL, null, LocalDate.now(), approver.getId()));
+
+        assertTrue(results.stream().allMatch(Boolean::booleanValue));
+        long releases = jdbc.queryForObject("""
+                select count(*) from leave_deferred_entitlement_operations
+                where company_id = ? and employee_id = ? and operation_type = 'RELEASE'
+                """, Integer.class, company.getId(), eligibleEmployee.getId());
+        assertEquals(1L, releases);
+    }
+
+    @Test
+    void staleSchedulerLeaseCannotPostAutomaticAccrualOrReleaseDeferredEntitlement() {
+        Employee eligibleEmployee = newEmployee();
+        addEmploymentHistory(eligibleEmployee, LocalDate.of(2024, 1, 1));
+        reconcileEligibility(eligibleEmployee);
+        LeavePolicyVersion policy = deferredPolicyVersion();
+        LeavePolicyCalendar.PolicyYear year = new LeavePolicyCalendar.PolicyYear(
+                LocalDate.of(2024, 1, 1), LocalDate.of(2024, 12, 31));
+        LeavePolicyCalendar.AccrualPeriod period = new LeavePolicyCalendar.AccrualPeriod(
+                LocalDate.of(2024, 1, 1), LocalDate.of(2024, 1, 31));
+        LeaveEntitlementCalculator.Calculation calculation =
+                new LeaveEntitlementCalculator.Calculation(policy.getId(), year, period,
+                        31, 366, new BigDecimal("5.00"), new BigDecimal("5.00"),
+                        BigDecimal.ZERO, new BigDecimal("5.00"), new BigDecimal("5.00"),
+                        new BigDecimal("5.00"), BigDecimal.ZERO, true, false,
+                        LeaveEntitlementCalculator.ResultStatus.CALCULATED);
+
+        UUID staleRun = UUID.randomUUID();
+        assertThrows(ApiException.class, () -> accrualLedger.postAutomaticAccrual(
+                company.getId(), eligibleEmployee.getId(), policy, calculation, staleRun));
+        assertThrows(ApiException.class, () -> deferredEntitlement.releaseEligible(
+                company.getId(), eligibleEmployee.getId(), LeaveType.CASUAL,
+                staleRun, LocalDate.now(), approver.getId()));
     }
 
     @Test
@@ -715,6 +822,17 @@ class LeaveLedgerConcurrencyIntegrationTest {
                 allowNegativeBalance ? new BigDecimal("-2.00") : null,
                 allowNegativeBalance ? "Recover approved negative leave through future accrual" : null,
                 true, true, approver.getId()));
+    }
+
+    private LeavePolicyVersion deferredPolicyVersion() {
+        return policyVersions.saveAndFlush(new LeavePolicyVersion(basePolicy.getId(), company.getId(),
+                LeaveType.CASUAL, 1, BigDecimal.valueOf(15), ANNUAL, PERIODIC, true,
+                LeavePolicyYearType.CALENDAR, 1, 1, LocalDate.of(2024, 1, 1), null,
+                LeaveJoiningDateRule.PRORATE, null, null, LeavePolicyRoundingMode.HALF_UP, 2,
+                BigDecimal.valueOf(10), BigDecimal.valueOf(5), 0, false, false, false,
+                ALL_EMPLOYEES,
+                com.workmark.leave.entity.LeaveExcessEntitlementTreatment.DEFERRED,
+                null, null, null, true, true, approver.getId()));
     }
 
     private LeavePolicyVersion monthlyAutomaticPolicyVersion() {

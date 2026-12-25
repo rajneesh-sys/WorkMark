@@ -16,6 +16,7 @@ import com.workmark.leave.repository.LeaveBalanceOperationRepository;
 import com.workmark.leave.service.EmploymentEligibilityResolver;
 import com.workmark.leave.service.EmploymentEligibilityResolver.EmploymentSnapshot;
 import com.workmark.leave.service.LeaveAccrualLedgerService;
+import com.workmark.leave.service.LeaveDeferredEntitlementService;
 import com.workmark.leave.service.LeaveEntitlementCalculator;
 import com.workmark.leave.service.LeavePolicyCalendar;
 import com.workmark.leave.service.LeavePolicyCalendar.AccrualPeriod;
@@ -49,6 +50,7 @@ public class LeaveAccrualEmployeeProcessor {
     private final LeaveAccrualRunItemRepository runItems;
     private final LeaveAccrualDuePeriodDiscovery discovery;
     private final LeaveAccrualSchedulerProperties properties;
+    private final LeaveDeferredEntitlementService deferred;
 
     public LeaveAccrualEmployeeProcessor(LeaveAccrualEligibilityRepository eligibility,
                                           EmploymentEligibilityResolver employmentResolver,
@@ -58,7 +60,8 @@ public class LeaveAccrualEmployeeProcessor {
                                           LeaveAccrualLedgerService ledger,
                                           LeaveAccrualRunItemRepository runItems,
                                           LeaveAccrualDuePeriodDiscovery discovery,
-                                          LeaveAccrualSchedulerProperties properties) {
+                                          LeaveAccrualSchedulerProperties properties,
+                                          LeaveDeferredEntitlementService deferred) {
         this.eligibility = eligibility;
         this.employmentResolver = employmentResolver;
         this.operations = operations;
@@ -68,6 +71,7 @@ public class LeaveAccrualEmployeeProcessor {
         this.runItems = runItems;
         this.discovery = discovery;
         this.properties = properties;
+        this.deferred = deferred;
     }
 
     @Transactional
@@ -179,6 +183,12 @@ public class LeaveAccrualEmployeeProcessor {
                     "Dry-run expiry proposal only; no ledger mutation", BigDecimal.ZERO,
                     null, null, null);
             record(context, employee, policy.getLeaveType(), policy.getId(), null, null, null,
+                    LeaveAccrualItemEventType.PERIODIC_ACCRUAL,
+                    LeaveAccrualItemOutcome.PROPOSED,
+                    LeaveAccrualReasonCode.CREDIT_DUE,
+                    "Deferred-entitlement release proposed only; no ledger mutation",
+                    BigDecimal.ZERO, null, null, null);
+            record(context, employee, policy.getLeaveType(), policy.getId(), null, null, null,
                     LeaveAccrualItemEventType.CARRY_FORWARD, LeaveAccrualItemOutcome.PROPOSED,
                     LeaveAccrualReasonCode.YEAR_END_CARRY_FORWARD_DUE,
                     "Dry-run policy-year carry-forward proposal only; no ledger mutation",
@@ -186,6 +196,20 @@ public class LeaveAccrualEmployeeProcessor {
             return;
         }
 
+        int deferredExpired = deferred.expireEligible(
+                context.companyId(), employee.getId(), policy.getLeaveType(),
+                context.runId(), context.today(), context.authorizedActor());
+        int deferredReleased = deferred.releaseEligible(
+                context.companyId(), employee.getId(), policy.getLeaveType(),
+                context.runId(), context.today(), context.authorizedActor());
+        if (deferredExpired > 0) {
+            context.counters().flaggedItem();
+        }
+        if (deferredReleased > 0) {
+            context.counters().postedOperation();
+        }
+
+        ledger.requireSchedulerLease(context.companyId(), context.runId());
         List<LeaveBalanceEntry> expiryEntries = ledger.expireDueCarryForwardBeforeMutation(
                 context.companyId(), employee.getId(), policy.getLeaveType(), context.today(),
                 context.authorizedActor());
@@ -210,6 +234,7 @@ public class LeaveAccrualEmployeeProcessor {
             return;
         }
         try {
+            ledger.requireSchedulerLease(context.companyId(), context.runId());
             List<com.workmark.leave.entity.LeaveBalanceEntry> carryEntries =
                     ledger.carryForward(context.companyId(), employee.getId(), policy.getLeaveType(),
                             policyYearBeforeToday, context.authorizedActor(),
@@ -306,7 +331,8 @@ public class LeaveAccrualEmployeeProcessor {
                 continue;
             }
 
-            ledger.postAutomaticAccrual(context.companyId(), employee.getId(), policy, calculation)
+            ledger.postAutomaticAccrual(context.companyId(), employee.getId(), policy, calculation,
+                    context.runId())
                     .ifPresentOrElse(entry -> {
                         LeaveBalanceOperation operation = operations.findByCompanyIdAndEmployeeIdAndLeaveTypeAndIdempotencyKey(
                                 context.companyId(), employee.getId(), policy.getLeaveType(), due.operationKey())

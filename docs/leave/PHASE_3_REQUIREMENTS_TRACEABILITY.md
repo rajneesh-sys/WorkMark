@@ -23,7 +23,7 @@
 | FEFO with stable tie-break | Implemented | Open-credit-lot query and PostgreSQL allocation coverage |
 | Expiry before balance mutation | Implemented | Ledger mutation guards and delayed-expiry integration test |
 | Carry-forward year transition | Implemented | Existing ledger carry service invoked from employee lifecycle orchestration |
-| Deferred entitlement release | Blocked | Approved semantics are incomplete; policy remains fail closed |
+| Deferred entitlement release | Implemented | V28 lot model, FEFO release, expiry and atomic ledger credit |
 | Production execute capability | Blocked | API reject and V25 false gate |
 
 **Overall Phase 3 status:** development complete for disabled/dry-run scope; production

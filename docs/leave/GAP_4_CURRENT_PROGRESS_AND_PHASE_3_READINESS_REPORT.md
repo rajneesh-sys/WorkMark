@@ -1,5 +1,15 @@
 # WorkMark GAP 4 — Current Progress and Phase 3 Readiness
 
+## Phase 3.2 deferred and recovery update — 2026-12-25
+
+- V28 implements supporting deferred-entitlement lots and lifecycle operations.
+- Deferred release is FEFO-ordered and creates only a normal immutable ledger credit.
+- Stale tenant workers are fenced at automatic accrual, carry/expiry and deferred release.
+- PostgreSQL 15 and 17 pass 364 tests across 46 suites.
+- Synthetic keyset pagination improved with the `(company_id, id)` index.
+- Comprehensive independent-worker interruption and production-scale work remain Phase 3.3.
+- Production execution remains disabled and no production data/Azure resource was accessed.
+
 ## Phase 3.1 entitlement lifecycle update — 2026-12-25
 
 - V27 adds explicit immutable operation provenance for accrual, carry-forward, manual credit,
