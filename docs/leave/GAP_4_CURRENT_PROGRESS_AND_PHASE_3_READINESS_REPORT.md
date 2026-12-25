@@ -10,8 +10,8 @@
   contending for the same tenant, pre-commit claim rollback, committed claim takeover, and
   stale lease renewal rejection. The workers had distinct OS PIDs and PostgreSQL backend PIDs.
 - Three separate application JVMs completed a synthetic scheduler `DRY_RUN` workload at
-  1,000 employees (37.288 s, 26.82 employees/s) and 10,000 employees (420.747 s,
-  23.77 employees/s). Neither workload posted ledger operations/entries.
+  1,000 employees (39.686 s, 25.20 employees/s) and 10,000 employees (364.882 s,
+  27.41 employees/s). Neither workload posted ledger operations/entries.
 - Ledger-transaction interruption, uncertain commit retry, stale ledger mutation, connection
   interruption, independent carry/expiry/deferred-release races, and lifecycle races remain
   untested. The workload is dry-run only and does not establish execute-path capacity.

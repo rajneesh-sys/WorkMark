@@ -213,9 +213,6 @@ class LeaveAccrualMultiReplicaProcessAcceptanceTest {
                 Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 "-cp", classpath, Phase33ReplicaWorkerMain.class.getName(),
                 "--server.port=0",
-                "--spring.datasource.url=" + url,
-                "--spring.datasource.username=" + username,
-                "--spring.datasource.password=" + password,
                 "--app.jwt.secret=phase33-child-worker-test-secret-32",
                 "--app.leave.accrual.scheduler.mode=DISABLED",
                 "--workmark.acceptance.worker.enabled=true",
@@ -227,7 +224,11 @@ class LeaveAccrualMultiReplicaProcessAcceptanceTest {
         if (barrier) {
             command.add("--workmark.acceptance.worker.release-file=" + releaseFile);
         }
-        Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
+        ProcessBuilder processBuilder = new ProcessBuilder(command).redirectErrorStream(true);
+        processBuilder.environment().put("SPRING_DATASOURCE_URL", url);
+        processBuilder.environment().put("SPRING_DATASOURCE_USERNAME", username);
+        processBuilder.environment().put("SPRING_DATASOURCE_PASSWORD", password);
+        Process process = processBuilder.start();
         BlockingQueue<String> markers = new LinkedBlockingQueue<>();
         Thread outputReader = new Thread(() -> {
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(

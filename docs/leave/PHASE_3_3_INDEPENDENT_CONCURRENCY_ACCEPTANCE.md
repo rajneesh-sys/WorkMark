@@ -11,24 +11,21 @@ listed below. No duplicate-credit safety claim is made from claim-only tests.
 
 ## Repeatable execution
 
-From the backend repository root, provide an isolated PostgreSQL database that
-allows the test user to create and drop databases, then set:
+From the backend repository root, run the isolated Compose-backed harness:
 
 ```powershell
-$env:WORKMARK_TEST_POSTGRES_URL = "jdbc:postgresql://127.0.0.1:55433/postgres"
-$env:WORKMARK_TEST_POSTGRES_USERNAME = "<isolated-test-user>"
-$env:WORKMARK_TEST_POSTGRES_PASSWORD = "<isolated-test-password>"
-.\gradlew.bat phase33ReplicaAcceptance --no-daemon --console=plain
+.\scripts\test-postgres.ps1 -Phase33Acceptance
 ```
 
-The verified invocation was `.\gradlew.bat phase33ReplicaAcceptance
---no-daemon --console=plain`. The database was a dedicated local Docker
-PostgreSQL 17.12 container (`workmark-phase33-pg17`, container ID
-`e5c99517dc388f2371b60596bedb83da625543f7d3e90dec3d91d5771c7f3718`) on
-host port 55433 with `pg_stat_statements` preloaded. The URL and credentials
-were supplied only to the test process; test-only credentials are not
-committed. The harness creates a uniquely named database per test class and
-drops it after the context closes.
+The script started isolated Compose project
+`workmark-integration-acca63a717` on host port 55432, with PostgreSQL 17.12
+and `pg_stat_statements` preloaded. It sets
+`WORKMARK_TEST_POSTGRES_URL`, `WORKMARK_TEST_POSTGRES_USERNAME`, and
+`WORKMARK_TEST_POSTGRES_PASSWORD`, invokes both opt-in Gradle tasks, and
+removes the temporary Compose project in `finally`. Each test class creates
+and drops its own uniquely named database. Test-only credentials are not
+committed; child JVMs receive the database settings through their environment,
+not command-line arguments.
 
 Environment: Windows, Java 21.0.13.1, Intel i5-1135G7 host (4 cores/8 logical
 processors, 15.74 GiB visible RAM); Docker Desktop reported 8 vCPU and
@@ -47,17 +44,17 @@ files; no production lock, claim, or fencing logic is bypassed.
 | `MCP-TAKEOVER` | A new independent JVM claims after the persisted lease is expired; the new run becomes owner. | PASS |
 | `MCP-STALE-RENEW` | Old owner attempts renewal after takeover; result is `false` and the new owner remains persisted. | PASS |
 
-The successful two-replica run used Java PIDs **8844** and **26052**, with
-PostgreSQL backend PIDs **415** and **416** (parent backend PID **404**); only
-PID 8844 claimed the tenant. The three-replica run used Java PIDs **18500**,
-**11888**, and **8872**, with backend PIDs **438**, **437**, and **451**;
-only PID 11888 claimed the tenant. These are actual child-process and server
+The successful two-replica run used Java PIDs **14612** and **18620**, with
+PostgreSQL backend PIDs **151** and **152** (parent backend PID **104**); only
+PID 14612 claimed the tenant. The three-replica run used Java PIDs **20576**,
+**11536**, and **27852**, with backend PIDs **216**, **215**, and **214**;
+only PID 27852 claimed the tenant. These are actual child-process and server
 connection identifiers from the test output, not simulated thread identities.
 
-The pre-commit terminated process was PID **14576** (backend PID 468); the
-post-commit terminated process was PID **17548** (backend PID 479). Expired
-lease takeover ran in PID **24956** (backend PID 490), and stale renewal was
-attempted by PID **18228**. The process-evidence file in the local Gradle build output is
+The pre-commit terminated process was PID **23316** (backend PID 281); the
+post-commit terminated process was PID **20472** (backend PID 320). Expired
+lease takeover ran in PID **21092** (backend PID 352), and stale renewal was
+attempted by PID **18180**. The process-evidence file in the local Gradle build output is
 `build/reports/phase-3-3/independent-process-evidence.txt`; it is generated
 evidence and is not a source-controlled artifact.
 

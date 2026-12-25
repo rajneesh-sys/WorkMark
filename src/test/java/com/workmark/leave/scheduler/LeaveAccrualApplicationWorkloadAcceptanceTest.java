@@ -355,9 +355,6 @@ class LeaveAccrualApplicationWorkloadAcceptanceTest {
                 Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 "-Xms128m", "-Xmx512m", "-cp", classpath, Phase33ReplicaWorkerMain.class.getName(),
                 "--server.port=0",
-                "--spring.datasource.url=" + url,
-                "--spring.datasource.username=" + username,
-                "--spring.datasource.password=" + password,
                 "--app.jwt.secret=phase33-child-workload-test-secret-32",
                 "--app.leave.accrual.scheduler.mode=DRY_RUN",
                 "--app.leave.accrual.scheduler.initial-delay-ms=3600000",
@@ -369,7 +366,11 @@ class LeaveAccrualApplicationWorkloadAcceptanceTest {
                 "--workmark.acceptance.worker.action=SCHEDULER_DRY_RUN",
                 "--workmark.acceptance.worker.run-id=" + UUID.randomUUID(),
                 "--workmark.acceptance.worker.release-file=" + releaseFile));
-        Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
+        ProcessBuilder processBuilder = new ProcessBuilder(command).redirectErrorStream(true);
+        processBuilder.environment().put("SPRING_DATASOURCE_URL", url);
+        processBuilder.environment().put("SPRING_DATASOURCE_USERNAME", username);
+        processBuilder.environment().put("SPRING_DATASOURCE_PASSWORD", password);
+        Process process = processBuilder.start();
         BlockingQueue<String> output = new LinkedBlockingQueue<>();
         Thread reader = new Thread(() -> drain(process, output), "phase33-workload-output-" + process.pid());
         reader.setDaemon(true);
@@ -392,7 +393,7 @@ class LeaveAccrualApplicationWorkloadAcceptanceTest {
     private boolean enableQueryStats() {
         try {
             jdbc.execute("create extension if not exists pg_stat_statements");
-            return true;
+            return queryStatsAvailable();
         } catch (org.springframework.dao.DataAccessException unavailable) {
             return false;
         }
@@ -401,7 +402,14 @@ class LeaveAccrualApplicationWorkloadAcceptanceTest {
     private boolean queryStatsAvailable() {
         return jdbc.queryForObject("""
                 select exists (
-                    select 1 from pg_extension where extname = 'pg_stat_statements'
+                    select 1
+                    from pg_extension extension
+                    cross join pg_settings setting
+                    where extension.extname = 'pg_stat_statements'
+                      and setting.name = 'shared_preload_libraries'
+                      and 'pg_stat_statements' = any(
+                          string_to_array(replace(setting.setting, ' ', ''), ',')
+                      )
                 )
                 """, Boolean.class);
     }

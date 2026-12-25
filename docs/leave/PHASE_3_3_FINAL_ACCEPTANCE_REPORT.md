@@ -22,13 +22,13 @@ changed in this continuation.
 
 - PR #13 was open, targeted `main`, and unmerged when checked.
 - Checked PR head: `ea9171c16ed1a11ba30fb0c6e8fdf317357e626f`.
-- CI run #125 for that exact pushed SHA completed successfully:
+- CI run #127 for pushed SHA `17b724c6a8e2a39c53375623332ba2af8d8c8f24`
+  completed successfully:
   `build-test (15)`, `build-test (17)`, and `dependency-scan` all succeeded.
   Publish and Azure deploy jobs were skipped, as expected for a pull request.
-  Copilot review completed successfully.
-- The remote PR check does not cover local changes until they are committed
-  and pushed. **Final pushed-SHA CI status must be read from PR #13 after the
-  final report commit; no pending job may be reported as passed.**
+  The dependency job found zero vulnerabilities and logged OSS Index disabled
+  due to missing Sonatype credentials. Subsequent local harness fixes require
+  a new commit and final-SHA CI.
 - The branch already contains the upstream `main` integration merge reported
   by the preceding Phase 3 work. No rebase, reset, force-push, merge of PR #13,
   or migration rewrite was performed here.
@@ -37,27 +37,30 @@ changed in this continuation.
 
 | Verification | Command / test | Environment | Result |
 |---|---|---|---|
-| Independent process claim/recovery | `.\gradlew.bat phase33ReplicaAcceptance --no-daemon --console=plain` | Isolated PostgreSQL 17.12; Windows; Java 21.0.13.1 | PASS, 1 test; two-/three-replica races, pre-commit claim rollback, post-commit claim survival, expired-lease takeover, stale renewal rejection |
-| Application workload | `.\gradlew.bat phase33WorkloadAcceptance --no-daemon --console=plain` | Isolated PostgreSQL 17.12; three child application JVMs; DRY_RUN | PASS, 1 test; 1,000 and 10,000 employee workloads; zero ledger operations/entries |
+| Independent process claim/recovery | `.\scripts\test-postgres.ps1 -Phase33Acceptance` (`phase33ReplicaAcceptance`) | Isolated PostgreSQL 17.12; Windows; Java 21.0.13.1 | PASS, 1 test; two-/three-replica races, pre-commit claim rollback, post-commit claim survival, expired-lease takeover, stale renewal rejection |
+| Application workload | Same script (`phase33WorkloadAcceptance`) | Isolated PostgreSQL 17.12; three child application JVMs; DRY_RUN; `pg_stat_statements` preloaded | PASS, 1 test; 1,000 and 10,000 employee workloads; zero ledger operations/entries |
 | Flyway/Hibernate on fresh test DB | Spring test context in each acceptance run | PostgreSQL 17.12 | PASS; Flyway validated/applied V1-V28; Hibernate initialized |
 | Acceptance runner syntax | PowerShell parser on `scripts/test-postgres.ps1` | Windows PowerShell | PASS |
-| GitHub CI | CI run #125, exact SHA above | GitHub Actions | PASS on checked baseline SHA; final pushed SHA requires separate confirmation |
-| Full local PostgreSQL 15/17 suites after this continuation | Not rerun locally | — | Pending final-SHA CI; do not infer from PG17-only acceptance runs |
-| Local `bootJar`, Docker image build, Dependency-Check after this continuation | Not rerun locally | — | Baseline CI dependency scan passed; final-SHA CI is required |
+| GitHub CI | CI run #127, SHA `17b724c6a8e2a39c53375623332ba2af8d8c8f24` | GitHub Actions | PASS: PostgreSQL 15, PostgreSQL 17, Docker production image, dependency scan; final harness-fix commit must be checked separately |
+| Full local PostgreSQL 15/17 suites after the latest harness fixes | Not rerun locally | — | Final pushed-SHA CI required; local acceptance ran PostgreSQL 17.12 |
+| Local `bootJar` after the latest harness fixes | `.\gradlew.bat bootJar --no-daemon --console=plain` | Java 21 | PASS before the latest test-harness-only fixes; final CI build required |
+| Local Dependency-Check | Not rerun after local harness-only changes | — | CI run #127 passed with 0 findings; OSS Index disabled due to missing credentials |
 
-The first local launch of the replica task omitted the required PostgreSQL
-test environment variables and failed during test context initialization.
-The isolated test DB variables were then supplied without exposing or
-committing credentials, and the test passed. This was harness setup, not a
-product failure.
+An initial manual launch omitted the required PostgreSQL test environment
+variables and failed during context initialization. A later Compose-backed
+acceptance attempt exposed that `pg_stat_statements` was installed but not
+preloaded, causing the metric reset to fail. The test Compose service now
+preloads the extension and the workload test detects availability before
+using it. The repeatable script then passed both acceptance tasks. These were
+harness/configuration failures, not product defects.
 
 ## Concurrency and recovery findings
 
 The test evidence records separate child OS process IDs and PostgreSQL backend
-PIDs. In the successful two-process race, Java PIDs 8844 and 26052 used
-PostgreSQL backend PIDs 415 and 416 (parent backend PID 404); exactly one
-worker claimed the tenant. In the three-process race, Java PIDs 18500, 11888,
-and 8872 used backend PIDs 438, 437, and 451; exactly one worker claimed the
+PIDs. In the successful two-process race, Java PIDs 14612 and 18620 used
+PostgreSQL backend PIDs 151 and 152 (parent backend PID 104); exactly one
+worker claimed the tenant. In the three-process race, Java PIDs 20576, 11536,
+and 27852 used backend PIDs 216, 215, and 214; exactly one worker claimed the
 tenant. Claim output backend IDs were asserted to match each worker's
 independent connection.
 
@@ -78,15 +81,15 @@ Therefore, zero duplicate credits has **not** been proven by this continuation.
 
 | Dataset | Scheduler elapsed | Employees/s | Proposals | Query calls | Ledger delta | Max child heap peak |
 |---|---:|---:|---:|---:|---:|---:|
-| 1,000 employees; tenants 100/300/600 | 37.288 s | 26.82 | 3,600 | 61,958 | 0 operations / 0 entries | 130,220,352 bytes |
-| 10,000 employees; tenants 100/900/9,000 | 420.747 s | 23.77 | 36,000 | 617,169 | 0 operations / 0 entries | 127,211,184 bytes |
+| 1,000 employees; tenants 100/300/600 | 39.686 s | 25.20 | 3,600 | 33,154 | 0 operations / 0 entries | 127,661,672 bytes |
+| 10,000 employees; tenants 100/900/9,000 | 364.882 s | 27.41 | 36,000 | 329,162 | 0 operations / 0 entries | 127,803,088 bytes |
 
 The benchmark uses the actual scheduler service and PostgreSQL transactions
 in `DRY_RUN`; it is not a benchmark of execute-mode ledger throughput. Query
 counts include harness calls, transaction ages and lock waits are sampled
 rather than exact transaction-duration measurements, and CPU measurements
 are child-process CPU time rather than host utilization. The largest tenant
-took 420.338 seconds in the 10k run versus 11.056 seconds for the smallest.
+took 364.644 seconds in the 10k run versus 11.568 seconds for the smallest.
 This shows scale-dependent duration but not fairness under repeated passes or
 tenant contention. Full data composition, detailed measurements, and
 limitations are in

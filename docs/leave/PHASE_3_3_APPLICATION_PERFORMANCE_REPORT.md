@@ -17,22 +17,23 @@ acceptance remains **partial / NO-GO**.
 Verified command:
 
 ```powershell
-.\gradlew.bat phase33WorkloadAcceptance --no-daemon --console=plain
+.\scripts\test-postgres.ps1 -Phase33Acceptance
 ```
 
-The command ran with `WORKMARK_TEST_POSTGRES_URL`,
-`WORKMARK_TEST_POSTGRES_USERNAME`, and `WORKMARK_TEST_POSTGRES_PASSWORD`
-pointing to an isolated test database. The harness starts each scheduler
-worker in a separate JVM and uses filesystem barriers to release all three
-workers together. No production resource or data was accessed.
+The script started an isolated Compose PostgreSQL service, set
+`WORKMARK_TEST_POSTGRES_URL`, `WORKMARK_TEST_POSTGRES_USERNAME`, and
+`WORKMARK_TEST_POSTGRES_PASSWORD` for the test processes, and invoked both
+opt-in Gradle tasks. Each scheduler worker ran in a separate JVM; filesystem
+barriers released all three workers together. No production resource or data
+was accessed.
 
 | Item | Observed configuration |
 |---|---|
 | Host | Windows; Intel i5-1135G7, 4 cores / 8 logical processors; 15.74 GiB visible RAM |
-| Container runtime | Docker Desktop VM reported 8 vCPU and 8,193,609,728 bytes available memory |
+| Container runtime | Docker Desktop 26.1.1 VM reported 8 vCPU and 8,193,609,728 bytes available memory |
 | JVM | OpenJDK 21.0.13.1; each child JVM `-Xms128m -Xmx512m` |
 | Application | Spring Boot 4.2.1; three independent servlet application JVMs |
-| Database | PostgreSQL 17.12 (`postgres:17-alpine`), isolated test container, `pg_stat_statements` enabled |
+| Database | PostgreSQL 17.12 (`postgres:17-alpine`), isolated Compose project `workmark-integration-acca63a717`, `pg_stat_statements` preloaded |
 | Worker controls | Three workers; tenant batch size 1; employee batch size 100; max employees per tenant/run 10,000 |
 | Processing mode | `DRY_RUN`; no EXECUTE/production allocation |
 | Dataset | Three companies per run: 100/300/600 and 100/900/9,000 employees |
@@ -40,28 +41,26 @@ workers together. No production resource or data was accessed.
 | Eligibility and employment | 80% pending reconciliation, 10% verified new hire, 10% reconciled; 2% of employees are seeded inactive with deactivation history; remaining employees have synthetic employment history |
 | Data gaps | No mixed policy-version transitions, in-run employment changes, leave approvals, carry-forward/expiry lots, or deferred-entitlement lots were seeded |
 
-The dedicated PostgreSQL container was `workmark-phase33-pg17`
-(`e5c99517dc388f2371b60596bedb83da625543f7d3e90dec3d91d5771c7f3718`).
-Test credentials are supplied only through process environment and are not
-committed.
+Test-only credentials are supplied only through process environment (also to
+child application JVMs, not command-line arguments) and are not committed.
 
 ## Results
 
 | Metric | 1,000 employees | 10,000 employees |
 |---|---:|---:|
-| End-to-end scheduler interval (workers already booted) | 37.288 s | 420.747 s |
-| Employees evaluated / second | 26.82 | 23.77 |
+| End-to-end scheduler interval (workers already booted) | 39.686 s | 364.882 s |
+| Employees evaluated / second | 25.20 | 27.41 |
 | Dry-run proposals | 3,600 | 36,000 |
-| Proposal operations / second | 96.55 | 85.56 |
+| Proposals / second | 90.71 | 98.66 |
 | Posted operations / ledger operation delta / entry delta | 0 / 0 / 0 | 0 / 0 / 0 |
-| `pg_stat_statements` query calls observed during run interval | 61,958 | 617,169 |
+| `pg_stat_statements` query calls observed during run interval | 33,154 | 329,162 |
 | Retry attempts / duplicate-prevention count / failed items | 0 / 0 / 0 | 0 / 0 / 0 |
-| PostgreSQL lock-wait samples | 0 | 0 |
-| Sampled active transaction age, p50 / p95 / max | 22 / 299 / 599 ms (441 samples) | 42 / 231 / 739 ms (6,644 samples) |
-| Scheduler run duration across 3 tenants, p50 / p95 / max | 23.873 / 37.111 / 37.111 s | 59.239 / 420.338 / 420.338 s |
-| Sum of child JVM CPU time | 259.547 s | 367.406 s |
-| Largest sampled child JVM heap peak | 130,220,352 bytes | 127,211,184 bytes |
-| Parent test JVM heap before / after | 96,159,688 / 110,839,752 bytes | 112,745,952 / 135,788,856 bytes |
+| PostgreSQL lock-wait samples | 0 | 2 |
+| Sampled active transaction age, p50 / p95 / max | 29 / 397 / 795 ms (467 samples) | 18 / 209 / 790 ms (4,463 samples) |
+| Scheduler run duration across 3 tenants, p50 / p95 / max | 25.752 / 39.513 / 39.513 s | 57.617 / 364.644 / 364.644 s |
+| Sum of child JVM CPU time | 268.453 s | 371.047 s |
+| Largest sampled child JVM heap peak | 127,661,672 bytes | 127,803,088 bytes |
+| Parent test JVM heap before / after | 134,702,000 / 149,382,064 bytes | 174,063,616 / 143,792,544 bytes |
 
 The query count is a cumulative `pg_stat_statements` count during the workload
 window; it includes harness/database calls and is not a per-employee query
@@ -77,8 +76,8 @@ Per-tenant scheduler durations were:
 
 | Workload | Small tenant | Medium tenant | Largest tenant |
 |---|---:|---:|---:|
-| 1k (100 / 300 / 600) | 100: 10.981 s | 300: 23.873 s | 600: 37.111 s |
-| 10k (100 / 900 / 9,000) | 100: 11.056 s | 900: 59.239 s | 9,000: 420.338 s |
+| 1k (100 / 300 / 600) | 100: 11.799 s | 300: 25.752 s | 600: 39.513 s |
+| 10k (100 / 900 / 9,000) | 100: 11.568 s | 900: 57.617 s | 9,000: 364.644 s |
 
 Workers ran concurrently on separate tenants, so this is a size-to-duration
 comparison, not proof of scheduler fairness or absence of tenant starvation.
