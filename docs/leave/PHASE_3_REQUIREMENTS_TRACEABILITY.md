@@ -19,6 +19,11 @@
 | Retry classification/backoff | Implemented | Failure classifier and tenant claim state |
 | Metrics and audit items | Implemented | Micrometer metrics and append-only run items |
 | PostgreSQL 15/17 migration verification | Implemented | Migration suite and full matrix |
+| Entitlement provenance | Implemented | V27 operation source and database source/type trigger |
+| FEFO with stable tie-break | Implemented | Open-credit-lot query and PostgreSQL allocation coverage |
+| Expiry before balance mutation | Implemented | Ledger mutation guards and delayed-expiry integration test |
+| Carry-forward year transition | Implemented | Existing ledger carry service invoked from employee lifecycle orchestration |
+| Deferred entitlement release | Blocked | Approved semantics are incomplete; policy remains fail closed |
 | Production execute capability | Blocked | API reject and V25 false gate |
 
 **Overall Phase 3 status:** development complete for disabled/dry-run scope; production

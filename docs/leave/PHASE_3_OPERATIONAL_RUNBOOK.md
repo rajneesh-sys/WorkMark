@@ -47,6 +47,17 @@ Do not use direct SQL to alter balances or completed accrual identities.
 Resume only after the underlying failure is corrected. Archived companies are intentionally
 halted and remain disabled when restored.
 
+## Entitlement lifecycle handling
+
+- Strict carry-forward expiry is enforced before consumption, restoration, manual and
+  automatic accrual mutations even when the scheduler is delayed.
+- Historical/untracked ledger rows block carry/expiry lifecycle processing until reconciliation.
+- FEFO uses earliest expiry, then source effective time, then source entry ID.
+- Dry-run reports carry-forward and expiry proposals but posts no ledger entry and creates no
+  lifecycle completion state.
+- Deferred-entitlement policies remain unsupported. Do not enable or approximate release,
+  expiry or carry behavior until explicit policy rules are approved.
+
 ## Restart and rollout
 
 The scheduler has no singleton requirement. Tenants are claimed by database lease and ledger

@@ -4,6 +4,7 @@ import com.workmark.company.entity.CompanyStatus;
 import com.workmark.employee.entity.Employee;
 import com.workmark.employee.entity.EmployeeStatus;
 import com.workmark.leave.entity.LeaveAccrualEligibilityStatus;
+import com.workmark.leave.entity.LeaveBalanceEntry;
 import com.workmark.leave.entity.LeaveBalanceOperation;
 import com.workmark.leave.entity.LeaveBalanceOperationType;
 import com.workmark.leave.entity.LeaveExcessEntitlementTreatment;
@@ -146,11 +147,95 @@ public class LeaveAccrualEmployeeProcessor {
                     continue;
                 }
                 hasSupportedPolicy = true;
+                processLifecycle(context, employee, scope.version());
                 processPolicy(context, employee, employment, scope.version());
             }
         }
         if (hasSupportedPolicy) {
             context.counters().eligibleEmployee();
+        }
+    }
+
+    private void processLifecycle(LeaveAccrualTenantContext context, Employee employee,
+                                  LeavePolicyVersion policy) {
+        if (policy.getLeaveType() == LeaveType.UNPAID) {
+            return;
+        }
+        if (entries.hasUntrackedEntries(context.companyId(), employee.getId(),
+                policy.getLeaveType().name())) {
+            record(context, employee, policy.getLeaveType(), policy.getId(), null, null, null,
+                    LeaveAccrualItemEventType.EMPLOYEE, LeaveAccrualItemOutcome.FLAGGED,
+                    LeaveAccrualReasonCode.HISTORICAL_LEDGER_REQUIRES_RECONCILIATION,
+                    "Historical or untracked ledger provenance blocks lifecycle carry/expiry",
+                    BigDecimal.ZERO, null, null, null);
+            context.counters().flaggedItem();
+            return;
+        }
+
+        if (context.mode() == LeaveAccrualProcessingMode.DRY_RUN) {
+            record(context, employee, policy.getLeaveType(), policy.getId(), null, null, null,
+                    LeaveAccrualItemEventType.EXPIRY, LeaveAccrualItemOutcome.PROPOSED,
+                    LeaveAccrualReasonCode.CARRY_FORWARD_EXPIRY_DUE,
+                    "Dry-run expiry proposal only; no ledger mutation", BigDecimal.ZERO,
+                    null, null, null);
+            record(context, employee, policy.getLeaveType(), policy.getId(), null, null, null,
+                    LeaveAccrualItemEventType.CARRY_FORWARD, LeaveAccrualItemOutcome.PROPOSED,
+                    LeaveAccrualReasonCode.YEAR_END_CARRY_FORWARD_DUE,
+                    "Dry-run policy-year carry-forward proposal only; no ledger mutation",
+                    BigDecimal.ZERO, null, null, null);
+            return;
+        }
+
+        List<LeaveBalanceEntry> expiryEntries = ledger.expireDueCarryForwardBeforeMutation(
+                context.companyId(), employee.getId(), policy.getLeaveType(), context.today(),
+                context.authorizedActor());
+        for (LeaveBalanceEntry expiry : expiryEntries) {
+            record(context, employee, policy.getLeaveType(), policy.getId(),
+                    expiry.getPolicyYearStart(), expiry.getAccrualPeriodStart(),
+                    expiry.getAccrualPeriodEnd(), expiry.getEffectiveAt().atZone(context.zone()).toLocalDate(),
+                    LeaveAccrualItemEventType.EXPIRY, LeaveAccrualItemOutcome.POSTED,
+                    LeaveAccrualReasonCode.CARRY_FORWARD_EXPIRY_DUE,
+                    "Due carry-forward entitlement expired",
+                    expiry.getDeltaDays().abs(), expiry.getDeltaDays(),
+                    null, expiry.getOperationId());
+        }
+
+        PolicyYear policyYearBeforeToday = LeavePolicyCalendar.yearContaining(policy,
+                context.today().minusDays(1));
+        if (policyYearBeforeToday.end().isBefore(context.lookbackFloor())) {
+            return;
+        }
+        LocalDate firstDueDate = policyYearBeforeToday.end().plusDays(1);
+        if (firstDueDate.isAfter(context.today())) {
+            return;
+        }
+        try {
+            List<com.workmark.leave.entity.LeaveBalanceEntry> carryEntries =
+                    ledger.carryForward(context.companyId(), employee.getId(), policy.getLeaveType(),
+                            policyYearBeforeToday, context.authorizedActor(),
+                            "Policy-year carry-forward and unused-entitlement expiry");
+            for (com.workmark.leave.entity.LeaveBalanceEntry carry : carryEntries) {
+                LeaveAccrualItemEventType eventType =
+                        carry.getTransactionType() == com.workmark.leave.entity.LeaveTransactionType.CARRY_FORWARD
+                                ? LeaveAccrualItemEventType.CARRY_FORWARD
+                                : LeaveAccrualItemEventType.EXPIRY;
+                record(context, employee, policy.getLeaveType(), policy.getId(),
+                        carry.getPolicyYearStart(), carry.getAccrualPeriodStart(),
+                        carry.getAccrualPeriodEnd(),
+                        carry.getEffectiveAt().atZone(context.zone()).toLocalDate(),
+                        eventType, LeaveAccrualItemOutcome.POSTED,
+                        eventType == LeaveAccrualItemEventType.CARRY_FORWARD
+                                ? LeaveAccrualReasonCode.YEAR_END_CARRY_FORWARD_DUE
+                                : LeaveAccrualReasonCode.CARRY_FORWARD_EXPIRY_DUE,
+                        "Policy-year entitlement lifecycle operation",
+                        carry.getDeltaDays().abs(), carry.getDeltaDays(), null,
+                        carry.getOperationId());
+            }
+        } catch (RuntimeException exception) {
+            throw new LeaveAccrualProcessingException(
+                    LeaveAccrualFailureClass.ELIGIBILITY,
+                    LeaveAccrualReasonCode.POLICY_YEAR_CHANGE_REQUIRES_RECONCILIATION,
+                    "Carry-forward lifecycle is blocked: " + exception.getClass().getSimpleName());
         }
     }
 

@@ -257,6 +257,58 @@ class LeaveLedgerConcurrencyIntegrationTest {
     }
 
     @Test
+    void fefoConsumesEqualExpiryLotsByEffectiveTimeThenSourceId() {
+        Employee trackedEmployee = newEmployee();
+        LeavePolicyVersion policy = versionWithCarryLimit(6);
+        Instant effective = LocalDate.of(2025, 1, 1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant();
+        Instant expires = LocalDate.of(2027, 6, 30).atStartOfDay(java.time.ZoneOffset.UTC).toInstant();
+        LeaveBalanceEntry older = trackedCarryLot(trackedEmployee, policy, "carry-old", effective,
+                expires, BigDecimal.valueOf(3));
+        LeaveBalanceEntry newer = trackedCarryLot(trackedEmployee, policy, "carry-new",
+                effective.plusSeconds(1), expires, BigDecimal.valueOf(3));
+        LeaveRequest request = request(trackedEmployee, BigDecimal.valueOf(4));
+
+        accrualLedger.postConsumption(company.getId(), trackedEmployee.getId(), LeaveType.CASUAL,
+                BigDecimal.valueOf(4), request.getId(), approver.getId(), "FEFO consumption",
+                policy, false, BigDecimal.ZERO);
+
+        BigDecimal olderApplied = jdbc.queryForObject("""
+                select coalesce(sum(amount_days), 0)
+                from leave_balance_entry_allocations
+                where company_id = ? and source_entry_id = ? and application_type = 'CONSUMPTION'
+                """, BigDecimal.class, company.getId(), older.getId());
+        BigDecimal newerApplied = jdbc.queryForObject("""
+                select coalesce(sum(amount_days), 0)
+                from leave_balance_entry_allocations
+                where company_id = ? and source_entry_id = ? and application_type = 'CONSUMPTION'
+                """, BigDecimal.class, company.getId(), newer.getId());
+        assertEquals(BigDecimal.valueOf(3).setScale(2), olderApplied.setScale(2));
+        assertEquals(BigDecimal.ONE.setScale(2), newerApplied.setScale(2));
+    }
+
+    @Test
+    void dueExpiryIsAppliedBeforeConsumptionEvenWhenSchedulerWasDelayed() {
+        Employee trackedEmployee = newEmployee();
+        LeavePolicyVersion policy = versionWithCarryLimit(6);
+        trackedCredit(trackedEmployee, policy, BigDecimal.valueOf(5),
+                LeaveTransactionType.ALLOCATION, LeaveBalanceOperationType.INITIAL_ALLOCATION,
+                "initial-credit-before-delayed-expiry");
+        accrualLedger.carryForward(company.getId(), trackedEmployee.getId(), LeaveType.CASUAL,
+                new LeavePolicyCalendar.PolicyYear(LocalDate.of(2024, 1, 1), LocalDate.of(2024, 12, 31)),
+                approver.getId(), "Year-end transfer");
+
+        List<LeaveBalanceEntry> expiry = accrualLedger.expireDueCarryForwardBeforeMutation(
+                company.getId(), trackedEmployee.getId(), LeaveType.CASUAL,
+                LocalDate.of(2025, 8, 1), approver.getId());
+
+        assertEquals(1, expiry.size());
+        assertEquals(LeaveTransactionType.EXPIRY, expiry.get(0).getTransactionType());
+        assertEquals(0, entries.balance(company.getId(), trackedEmployee.getId(),
+                LeaveType.CASUAL.name(), LocalDate.of(2025, 8, 1)
+                        .atStartOfDay(java.time.ZoneOffset.UTC).toInstant()).signum());
+    }
+
+    @Test
     void expiredCarryForwardRequiresAnAuditedExpiryTransaction() {
         Employee trackedEmployee = newEmployee();
         LeavePolicyVersion policy = versionWithCarryLimit(6);
@@ -691,6 +743,23 @@ class LeaveLedgerConcurrencyIntegrationTest {
                 31, year.dayCount(), target, target, BigDecimal.ZERO, periodEarned, target,
                 periodEarned, BigDecimal.ZERO, true, false,
                 LeaveEntitlementCalculator.ResultStatus.CALCULATED);
+    }
+
+    private LeaveBalanceEntry trackedCarryLot(Employee trackedEmployee, LeavePolicyVersion policy,
+                                              String key, Instant effectiveAt, Instant expiresAt,
+                                              BigDecimal amount) {
+        LeaveBalanceOperation operation = operations.saveAndFlush(new LeaveBalanceOperation(
+                company.getId(), trackedEmployee.getId(), LeaveType.CASUAL,
+                LeaveBalanceOperationType.CARRY_FORWARD, key, policy.getId(),
+                LocalDate.of(2024, 1, 1), LocalDate.of(2024, 1, 1),
+                LocalDate.of(2024, 12, 31), BigDecimal.ZERO.setScale(2),
+                amount, amount, null, approver.getId(), "Test carry-forward lot"));
+        return entries.saveAndFlush(new LeaveBalanceEntry(
+                company.getId(), trackedEmployee.getId(), LeaveType.CASUAL,
+                LeaveTransactionType.CARRY_FORWARD, amount, null, approver.getId(),
+                "Test carry-forward lot", effectiveAt, expiresAt, operation.getId(),
+                policy.getId(), LocalDate.of(2024, 1, 1),
+                LocalDate.of(2024, 1, 1), LocalDate.of(2024, 12, 31), null));
     }
 
     private LeaveBalanceEntry trackedCredit(Employee trackedEmployee, LeavePolicyVersion policy,

@@ -90,6 +90,8 @@ public class LeaveAccrualLedgerService {
         }
         Employee employee = lockEmployee(companyId, employeeId);
         validateNewEmployeeAutomaticEligibility(companyId, employee, persistedPolicy.getLeaveType());
+        expireDueCarryForwardBeforeMutation(companyId, employeeId, persistedPolicy.getLeaveType(),
+                LocalDate.now(clock.withZone(timeZones.zoneFor(companyId))), null);
 
         BigDecimal earnedSoFar = operations.sumEarnedEntitlement(companyId, employeeId,
                 persistedPolicy.getLeaveType(), persistedPolicy.getId(), calculation.policyYear().start(),
@@ -119,7 +121,8 @@ public class LeaveAccrualLedgerService {
         Optional<LeaveBalanceEntry> entry = record(companyId, employeeId, persistedPolicy.getLeaveType(),
                 operationType, transactionType, key,
                 persistedPolicy.getId(), calculation.policyYear().start(), calculation.accrualPeriod().start(),
-                calculation.accrualPeriod().end(), requested, requested, posted, null, null, reason,
+                calculation.accrualPeriod().end(),
+                requested, requested, posted, null, null, reason,
                 creditEffectiveAt(companyId, calculation));
         entry.ifPresent(credit -> applyDebtOffsets(companyId, employeeId, persistedPolicy.getLeaveType(),
                 credit, balanceBefore, postedAt));
@@ -140,6 +143,8 @@ public class LeaveAccrualLedgerService {
             throw new IllegalArgumentException("Leave ledger transaction must have a non-zero delta");
         }
         Employee employee = lockEmployee(companyId, employeeId);
+        expireDueCarryForwardBeforeMutation(companyId, employeeId, leaveType,
+                LocalDate.now(clock.withZone(timeZones.zoneFor(companyId))), actorId);
         BigDecimal currentBalance = balance(companyId, employeeId, leaveType, clock.instant());
         validateNegativeBalance(currentBalance.add(deltaDays), allowNegativeBalance,
                 negativeBalanceFloorDays);
@@ -181,6 +186,8 @@ public class LeaveAccrualLedgerService {
                                              boolean allowNegativeBalance,
                                              BigDecimal negativeBalanceFloorDays) {
         Employee employee = lockEmployee(companyId, employeeId);
+        expireDueCarryForwardBeforeMutation(companyId, employeeId, leaveType,
+                LocalDate.now(clock.withZone(timeZones.zoneFor(companyId))), actorId);
         BigDecimal currentBalance = balance(companyId, employeeId, leaveType, clock.instant());
         validateNegativeBalance(currentBalance.subtract(days), allowNegativeBalance,
                 negativeBalanceFloorDays);
@@ -199,6 +206,8 @@ public class LeaveAccrualLedgerService {
                                              BigDecimal days, UUID requestId, UUID actorId, String reason,
                                              LeavePolicyVersion policyVersion) {
         Employee employee = lockEmployee(companyId, employeeId);
+        expireDueCarryForwardBeforeMutation(companyId, employeeId, leaveType,
+                LocalDate.now(clock.withZone(timeZones.zoneFor(companyId))), actorId);
         LeaveBalanceEntry consumption = entries.findByCompanyIdAndEmployeeIdAndLeaveRequestIdAndTransactionType(
                 companyId, employeeId, requestId, LeaveTransactionType.CONSUMPTION)
                 .orElseThrow(() -> conflict("The original leave consumption could not be found"));
@@ -489,8 +498,8 @@ public class LeaveAccrualLedgerService {
         if (leaveType == LeaveType.UNPAID) {
             return List.of();
         }
-        if (actorId == null || reason == null || reason.isBlank()) {
-            throw new IllegalArgumentException("Expiry requires an authorized actor and reason");
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("Expiry requires an audit reason");
         }
         lockEmployee(companyId, employeeId);
         requireTrackedHistory(companyId, employeeId, leaveType);
@@ -525,6 +534,25 @@ public class LeaveAccrualLedgerService {
             }
         }
         return List.copyOf(created);
+    }
+
+    @Transactional
+    public List<LeaveBalanceEntry> expireDueCarryForwardBeforeMutation(UUID companyId, UUID employeeId,
+                                                                        LeaveType leaveType,
+                                                                        LocalDate asOfDate,
+                                                                        UUID actorId) {
+        if (leaveType == LeaveType.UNPAID) {
+            return List.of();
+        }
+        if (entries.hasUntrackedEntries(companyId, employeeId, leaveType.name())) {
+            return List.of();
+        }
+        if (!entries.hasUnexpiredDueCarryForward(companyId, employeeId, leaveType.name(),
+                asOfDate.atStartOfDay(timeZones.zoneFor(companyId)).toInstant())) {
+            return List.of();
+        }
+        return expireCarryForward(companyId, employeeId, leaveType, asOfDate, actorId,
+                "Strict-boundary expiry reconciliation before an entitlement mutation");
     }
 
     private Optional<LeaveBalanceEntry> record(UUID companyId, UUID employeeId, LeaveType leaveType,

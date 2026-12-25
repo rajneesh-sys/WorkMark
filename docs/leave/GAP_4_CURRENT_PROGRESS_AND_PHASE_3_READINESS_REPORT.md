@@ -1,5 +1,18 @@
 # WorkMark GAP 4 — Current Progress and Phase 3 Readiness
 
+## Phase 3.1 entitlement lifecycle update — 2026-12-25
+
+- V27 adds explicit immutable operation provenance for accrual, carry-forward, manual credit,
+  reconciliation adjustment, consumption, expiry, restoration and reversal.
+- Due carry-forward expiry is reconciled before entitlement mutations, preventing expired
+  tracked carry-forward from being consumed during scheduler downtime.
+- Scheduler employee processing proposes carry/expiry in dry-run and invokes existing
+  idempotent carry/expiry ledger operations in execute-mode test environments.
+- PostgreSQL 15 and 17 suites pass 361 tests across 46 suites.
+- Docker and Dependency-Check pass.
+- Deferred entitlement release/expiry/carry semantics remain unapproved and fail closed.
+- Comprehensive multi-replica recovery and load evidence remain Phase 3.2 scope.
+
 ## Phase 3 implementation update — 2026-12-25
 
 Phase 3 scheduler infrastructure is implemented on the dependent feature branch
