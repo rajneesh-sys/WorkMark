@@ -1,0 +1,55 @@
+# WorkMark GAP 4 - Phase 3 Operational Runbook
+
+**Automatic allocation remains disabled.**
+
+## Safe defaults
+
+- `app.leave.accrual.scheduler.mode`: `DISABLED`
+- tenant control: missing row means `DISABLED`
+- global V25 rollout: `FALSE`
+- account suspension, employee status and company status remain independent
+
+## Tenant control
+
+Use the authenticated tenant API:
+
+- `GET /api/v1/leaves/accrual-scheduler/control`
+- `POST /api/v1/leaves/accrual-scheduler/control`
+- `POST /api/v1/leaves/accrual-scheduler/resume`
+
+The allowed control values are `DISABLED` and `DRY_RUN`. Every change requires a nonblank
+audit reason of at most 1000 characters. `EXECUTE` is rejected during this phase.
+
+Example dry-run enablement:
+
+```json
+{
+  "mode": "DRY_RUN",
+  "reason": "Authorized isolated dry-run review"
+}
+```
+
+## Operator handling
+
+Inspect run records and append-only run items by database or authorized operator tooling.
+Do not use direct SQL to alter balances or completed accrual identities.
+
+- `GLOBAL_ROLLOUT_GATE_CLOSED`: V25 rollout is false.
+- `COMPANY_NOT_ACTIVE`: company is suspended or archived.
+- `PENDING_RECONCILIATION`: employee/type remains blocked.
+- `AMBIGUOUS_EMPLOYMENT_HISTORY`: stop the employee for evidence review.
+- `BACKLOG_EXCEEDS_LOOKBACK_WINDOW`: stop and classify the backlog rather than bypassing
+  the lookback control.
+- `UNSUPPORTED_POLICY_*`: correct or disable the policy.
+- `CONCURRENCY_CONFLICT`: retry on the next bounded pass.
+- `RETRYABLE_INFRASTRUCTURE`: inspect database health and wait for bounded backoff.
+
+Resume only after the underlying failure is corrected. Archived companies are intentionally
+halted and remain disabled when restored.
+
+## Restart and rollout
+
+The scheduler has no singleton requirement. Tenants are claimed by database lease and ledger
+operation uniqueness prevents duplicate credits. Restarting a replica does not advance
+entitlement checkpoints; dry-run never advances entitlement completion. Do not enable
+production allocation or reconciliation apply in this phase.

@@ -3,12 +3,6 @@ package com.workmark.leave.service;
 import com.workmark.common.exception.ApiException;
 import com.workmark.company.service.CompanyTimeZoneResolver;
 import com.workmark.employee.entity.Employee;
-import com.workmark.employee.entity.EmployeeEmploymentEvent;
-import com.workmark.employee.entity.EmployeeEmploymentEvent.EmploymentEventType;
-import com.workmark.employee.entity.EmployeeEmploymentPeriod;
-import com.workmark.employee.entity.EmployeeStatus;
-import com.workmark.employee.repository.EmployeeEmploymentEventRepository;
-import com.workmark.employee.repository.EmployeeEmploymentPeriodRepository;
 import com.workmark.employee.repository.EmployeeRepository;
 import com.workmark.leave.entity.LeaveBalanceOperationType;
 import com.workmark.leave.entity.LeaveEligibilityScope;
@@ -45,8 +39,6 @@ public class LeaveEntitlementPreviewService {
             LeaveBalanceOperationType.PERIODIC_ACCRUAL);
 
     private final EmployeeRepository employees;
-    private final EmployeeEmploymentPeriodRepository employmentPeriods;
-    private final EmployeeEmploymentEventRepository employmentEvents;
     private final LeavePolicyVersionRepository policies;
     private final LeavePolicyVersionDepartmentRepository policyDepartments;
     private final LeaveBalanceEntryRepository entries;
@@ -54,19 +46,17 @@ public class LeaveEntitlementPreviewService {
     private final LeaveEntitlementCalculator calculator;
     private final CompanyTimeZoneResolver timeZones;
     private final Clock clock;
+    private final EmploymentEligibilityResolver employmentResolver;
 
     public LeaveEntitlementPreviewService(EmployeeRepository employees,
-                                          EmployeeEmploymentPeriodRepository employmentPeriods,
-                                          EmployeeEmploymentEventRepository employmentEvents,
                                           LeavePolicyVersionRepository policies,
                                           LeavePolicyVersionDepartmentRepository policyDepartments,
                                           LeaveBalanceEntryRepository entries,
                                           LeaveBalanceOperationRepository operations,
                                           LeaveEntitlementCalculator calculator,
-                                          CompanyTimeZoneResolver timeZones, Clock clock) {
+                                          CompanyTimeZoneResolver timeZones, Clock clock,
+                                          EmploymentEligibilityResolver employmentResolver) {
         this.employees = employees;
-        this.employmentPeriods = employmentPeriods;
-        this.employmentEvents = employmentEvents;
         this.policies = policies;
         this.policyDepartments = policyDepartments;
         this.entries = entries;
@@ -74,6 +64,7 @@ public class LeaveEntitlementPreviewService {
         this.calculator = calculator;
         this.timeZones = timeZones;
         this.clock = clock;
+        this.employmentResolver = employmentResolver;
     }
 
     @Transactional(readOnly = true)
@@ -184,71 +175,13 @@ public class LeaveEntitlementPreviewService {
     }
 
     private EmploymentSnapshot employmentSnapshot(UUID companyId, Employee employee, LocalDate asOfDate) {
-        List<EmployeeEmploymentEvent> events = employmentEvents
-                .findAllByCompanyIdAndEmployeeIdOrderByEffectiveOnAscCreatedAtAsc(companyId, employee.getId());
-        Optional<EmployeeEmploymentEvent> hire = events.stream()
-                .filter(event -> event.getEventType() == EmploymentEventType.HIRED)
-                .min(Comparator.comparing(EmployeeEmploymentEvent::getEffectiveOn));
-        if (hire.isEmpty()) {
-            return EmploymentSnapshot.missing();
-        }
-        List<EmployeeEmploymentPeriod> persisted = employmentPeriods
-                .findAllByCompanyIdAndEmployeeIdOrderByEffectiveFromAsc(companyId, employee.getId());
-        if (persisted.isEmpty()) {
-            return EmploymentSnapshot.missing();
-        }
-        LocalDate joiningDate = hire.get().getNewJoiningDate() == null
-                ? employee.getJoiningDate() : hire.get().getNewJoiningDate();
-        for (EmployeeEmploymentEvent event : events) {
-            if (event.getEventType() == EmploymentEventType.JOINING_DATE_CORRECTED
-                    && !event.getEffectiveOn().isAfter(asOfDate)) {
-                joiningDate = event.getNewJoiningDate();
-            }
-        }
-        List<EmploymentInterval> intervals = new ArrayList<>();
-        for (int i = 0; i < persisted.size(); i++) {
-            EmployeeEmploymentPeriod period = persisted.get(i);
-            LocalDate start = i == 0 ? joiningDate : period.getEffectiveFrom();
-            LocalDate endExclusive = period.getEffectiveTo();
-            if (endExclusive != null && !endExclusive.isAfter(start)) {
-                if (endExclusive.equals(start)) {
-                    continue;
-                }
-                return EmploymentSnapshot.ambiguous();
-            }
-            intervals.add(new EmploymentInterval(start, endExclusive));
-        }
-        EmployeeStatus eventStatus = statusAt(events, asOfDate);
-        if (eventStatus != null && employee.getStatus() != eventStatus
-                && !LocalDate.now(clock.withZone(timeZones.zoneFor(companyId))).isAfter(asOfDate)) {
-            return EmploymentSnapshot.ambiguous();
-        }
-        try {
-            for (int i = 1; i < intervals.size(); i++) {
-                LocalDate previousEnd = intervals.get(i - 1).endExclusive();
-                if (intervals.get(i).start().isBefore(previousEnd)) {
-                    return EmploymentSnapshot.ambiguous();
-                }
-            }
-        } catch (IllegalArgumentException exception) {
-            return EmploymentSnapshot.ambiguous();
-        }
-        return new EmploymentSnapshot(joiningDate, List.copyOf(intervals), PreviewStatus.READY);
-    }
-
-    private EmployeeStatus statusAt(List<EmployeeEmploymentEvent> events, LocalDate asOfDate) {
-        EmployeeStatus status = null;
-        for (EmployeeEmploymentEvent event : events) {
-            if (event.getEffectiveOn().isAfter(asOfDate)) {
-                break;
-            }
-            if (event.getEventType() == EmploymentEventType.HIRED
-                    || event.getEventType() == EmploymentEventType.DEACTIVATED
-                    || event.getEventType() == EmploymentEventType.REACTIVATED) {
-                status = event.getNewStatus();
-            }
-        }
-        return status;
+        EmploymentEligibilityResolver.EmploymentSnapshot resolved =
+                employmentResolver.snapshot(companyId, employee, asOfDate);
+        return switch (resolved.status()) {
+            case READY -> new EmploymentSnapshot(resolved.joiningDate(), resolved.intervals(), PreviewStatus.READY);
+            case MISSING -> EmploymentSnapshot.missing();
+            case AMBIGUOUS -> EmploymentSnapshot.ambiguous();
+        };
     }
 
     private boolean eligibleForPolicy(UUID companyId, Employee employee, LeavePolicyVersion policy) {
@@ -288,9 +221,7 @@ public class LeaveEntitlementPreviewService {
     }
 
     private boolean samePolicyYearRules(LeavePolicyVersion first, LeavePolicyVersion second) {
-        return first.getPolicyYearType() == second.getPolicyYearType()
-                && first.getPolicyYearStartMonth() == second.getPolicyYearStartMonth()
-                && first.getPolicyYearStartDay() == second.getPolicyYearStartDay();
+        return EmploymentEligibilityResolver.samePolicyYearRules(first, second);
     }
 
     private BigDecimal availableBalance(UUID companyId, UUID employeeId, LeaveType leaveType, java.time.Instant asOf) {

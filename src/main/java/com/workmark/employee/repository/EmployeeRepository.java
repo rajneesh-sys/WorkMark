@@ -72,4 +72,24 @@ public interface EmployeeRepository extends JpaRepository<Employee, UUID> {
     @Query("select e from Employee e where e.companyId = :companyId and lower(e.email) in :emails")
     List<Employee> findAllByCompanyIdAndEmailLowerIn(@Param("companyId") UUID companyId,
                                                      @Param("emails") Collection<String> emails);
+
+    /** Deterministic keyset page used by the accrual scheduler; never loads a whole tenant. */
+    @Query(value = """
+            select * from employees
+            where company_id = :companyId and id > :afterId
+            order by id
+            limit :batch
+            """, nativeQuery = true)
+    List<Employee> findBatchAfter(@Param("companyId") UUID companyId, @Param("afterId") UUID afterId,
+                                  @Param("batch") int batch);
+
+    @Query(value = """
+            select * from employees
+            where company_id = :companyId
+            order by id
+            limit :batch
+            """, nativeQuery = true)
+    List<Employee> findFirstBatch(@Param("companyId") UUID companyId, @Param("batch") int batch);
+
+    long countByCompanyId(UUID companyId);
 }

@@ -64,4 +64,17 @@ public interface LeaveBalanceOperationRepository extends JpaRepository<LeaveBala
     boolean existsByCompanyIdAndEmployeeIdAndLeaveTypeAndOperationTypeIn(
             UUID companyId, UUID employeeId, LeaveType leaveType,
             List<LeaveBalanceOperationType> operationTypes);
+
+    @Query("""
+            select operation.idempotencyKey
+            from LeaveBalanceOperation operation
+            where operation.companyId = :companyId
+              and operation.employeeId = :employeeId
+              and operation.leaveType = :leaveType
+              and operation.operationType in :operationTypes
+            """)
+    List<String> findIdempotencyKeys(@Param("companyId") UUID companyId,
+                                     @Param("employeeId") UUID employeeId,
+                                     @Param("leaveType") LeaveType leaveType,
+                                     @Param("operationTypes") List<LeaveBalanceOperationType> operationTypes);
 }

@@ -1,5 +1,22 @@
 # WorkMark GAP 4 — Current Progress and Phase 3 Readiness
 
+## Phase 3 implementation update — 2026-12-25
+
+Phase 3 scheduler infrastructure is implemented on the dependent feature branch
+`feature/gap-4-phase-3-accrual-scheduler`. The branch is **not merged or deployed**.
+The default remains `DISABLED`; tenant dry-run controls are available, and `EXECUTE`
+is rejected even if an individual policy appears eligible.
+
+- V26 adds scheduler runs, tenant controls, tenant leases/cursors, and append-only run items.
+- Shared employment resolution and accrual operation identity are reused.
+- Monthly, quarterly, annual and upfront period discovery uses existing calendar/proration logic.
+- PostgreSQL 15 and 17 full suites pass with 359 tests across 46 suites.
+- Docker image build passes. Dependency-Check reports 176 dependencies and zero matches.
+- Carry-forward/expiry orchestration, full replica concurrency/recovery acceptance, synthetic
+  tenant-scale evidence and historical reconciliation apply remain incomplete.
+- Phase 4 development remains NO-GO until the remaining Phase 3 operational gaps are closed.
+- Production enablement remains NO-GO.
+
 **Audit date:** 2026-12-19
 
 ## Latest implementation update — Phase 2.6

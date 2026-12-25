@@ -39,4 +39,6 @@ public interface LeavePolicyVersionRepository extends JpaRepository<LeavePolicyV
             @Param("date") LocalDate date);
 
     List<LeavePolicyVersion> findAllByCompanyIdAndLeaveTypeOrderByVersionDesc(UUID companyId, LeaveType leaveType);
+
+    List<LeavePolicyVersion> findAllByCompanyIdOrderByLeaveTypeAscEffectiveFromAscVersionAsc(UUID companyId);
 }

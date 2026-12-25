@@ -106,10 +106,7 @@ public class LeaveAccrualLedgerService {
         Instant postedAt = clock.instant();
         BigDecimal balanceBefore = balance(companyId, employeeId, persistedPolicy.getLeaveType(), postedAt);
         BigDecimal posted = capCredit(companyId, employeeId, persistedPolicy, requested, postedAt);
-        LeaveBalanceOperationType operationType = persistedPolicy.getCreditMethod()
-                == com.workmark.leave.entity.LeaveCreditMethod.UPFRONT
-                ? LeaveBalanceOperationType.INITIAL_ALLOCATION
-                : LeaveBalanceOperationType.PERIODIC_ACCRUAL;
+        LeaveBalanceOperationType operationType = accrualOperationType(persistedPolicy);
         LeaveTransactionType transactionType = operationType == LeaveBalanceOperationType.INITIAL_ALLOCATION
                 ? LeaveTransactionType.ALLOCATION : LeaveTransactionType.ACCRUAL;
         String key = accrualKey(operationType, persistedPolicy.getId(), calculation);
@@ -872,9 +869,21 @@ public class LeaveAccrualLedgerService {
     }
 
     private String accrualKey(LeaveBalanceOperationType type, UUID policyVersionId, Calculation calculation) {
+        return accrualOperationKey(type, policyVersionId, calculation.policyYear(), calculation.accrualPeriod());
+    }
+
+    /** Stable business identity of an automatic accrual operation; shared with the Phase 3 scheduler. */
+    public static String accrualOperationKey(LeaveBalanceOperationType type, UUID policyVersionId,
+                                             PolicyYear policyYear,
+                                             LeavePolicyCalendar.AccrualPeriod accrualPeriod) {
         return type.name().toLowerCase(java.util.Locale.ROOT) + ":" + policyVersionId + ":"
-                + calculation.policyYear().start() + ":" + calculation.accrualPeriod().start()
-                + ":" + calculation.accrualPeriod().end();
+                + policyYear.start() + ":" + accrualPeriod.start() + ":" + accrualPeriod.end();
+    }
+
+    public static LeaveBalanceOperationType accrualOperationType(LeavePolicyVersion policy) {
+        return policy.getCreditMethod() == com.workmark.leave.entity.LeaveCreditMethod.UPFRONT
+                ? LeaveBalanceOperationType.INITIAL_ALLOCATION
+                : LeaveBalanceOperationType.PERIODIC_ACCRUAL;
     }
 
     private ApiException conflict(String message) {
