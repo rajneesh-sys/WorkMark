@@ -54,6 +54,8 @@ public class LeaveBalanceEntry extends AuditedEntity {
     private LocalDate accrualPeriodEnd;
     @Column(name = "related_entry_id", updatable = false)
     private UUID relatedEntryId;
+    @Column(name = "deferred_entitlement_id", updatable = false)
+    private UUID deferredEntitlementId;
 
     protected LeaveBalanceEntry() {}
 
@@ -78,6 +80,7 @@ public class LeaveBalanceEntry extends AuditedEntity {
         this.accrualPeriodStart = null;
         this.accrualPeriodEnd = null;
         this.relatedEntryId = null;
+        this.deferredEntitlementId = null;
     }
 
     public LeaveBalanceEntry(UUID companyId, UUID employeeId, LeaveType leaveType,
@@ -87,6 +90,17 @@ public class LeaveBalanceEntry extends AuditedEntity {
                              LocalDate policyYearStart, LocalDate accrualPeriodStart, LocalDate accrualPeriodEnd,
                              UUID relatedEntryId) {
         this(companyId, employeeId, leaveType, transactionType, deltaDays, leaveRequestId, actorId,
+                reason, effectiveAt, expiresAt, operationId, policyVersionId, policyYearStart,
+                accrualPeriodStart, accrualPeriodEnd, relatedEntryId, null);
+    }
+
+    public LeaveBalanceEntry(UUID companyId, UUID employeeId, LeaveType leaveType,
+                             LeaveTransactionType transactionType, BigDecimal deltaDays,
+                             UUID leaveRequestId, UUID actorId, String reason, Instant effectiveAt,
+                             Instant expiresAt, UUID operationId, UUID policyVersionId,
+                             LocalDate policyYearStart, LocalDate accrualPeriodStart, LocalDate accrualPeriodEnd,
+                             UUID relatedEntryId, UUID deferredEntitlementId) {
+        this(companyId, employeeId, leaveType, transactionType, deltaDays, leaveRequestId, actorId,
                 reason, effectiveAt, expiresAt);
         this.operationId = operationId;
         this.policyVersionId = policyVersionId;
@@ -94,6 +108,7 @@ public class LeaveBalanceEntry extends AuditedEntity {
         this.accrualPeriodStart = accrualPeriodStart;
         this.accrualPeriodEnd = accrualPeriodEnd;
         this.relatedEntryId = relatedEntryId;
+        this.deferredEntitlementId = deferredEntitlementId;
     }
 
     public UUID getId() { return id; }
@@ -113,4 +128,5 @@ public class LeaveBalanceEntry extends AuditedEntity {
     public LocalDate getAccrualPeriodStart() { return accrualPeriodStart; }
     public LocalDate getAccrualPeriodEnd() { return accrualPeriodEnd; }
     public UUID getRelatedEntryId() { return relatedEntryId; }
+    public UUID getDeferredEntitlementId() { return deferredEntitlementId; }
 }

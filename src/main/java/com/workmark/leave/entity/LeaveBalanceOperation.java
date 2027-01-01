@@ -34,6 +34,10 @@ public class LeaveBalanceOperation extends AuditedEntity {
     @Column(name = "operation_type", nullable = false, length = 32, updatable = false)
     private LeaveBalanceOperationType operationType;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "entitlement_source", nullable = false, length = 40, updatable = false)
+    private LeaveEntitlementSource entitlementSource;
+
     @Column(name = "idempotency_key", nullable = false, length = 200, updatable = false)
     private String idempotencyKey;
 
@@ -80,6 +84,7 @@ public class LeaveBalanceOperation extends AuditedEntity {
         this.employeeId = employeeId;
         this.leaveType = leaveType;
         this.operationType = operationType;
+        this.entitlementSource = sourceFor(operationType);
         this.idempotencyKey = idempotencyKey;
         this.policyVersionId = policyVersionId;
         this.policyYearStart = policyYearStart;
@@ -98,6 +103,7 @@ public class LeaveBalanceOperation extends AuditedEntity {
     public UUID getEmployeeId() { return employeeId; }
     public LeaveType getLeaveType() { return leaveType; }
     public LeaveBalanceOperationType getOperationType() { return operationType; }
+    public LeaveEntitlementSource getEntitlementSource() { return entitlementSource; }
     public String getIdempotencyKey() { return idempotencyKey; }
     public UUID getPolicyVersionId() { return policyVersionId; }
     public LocalDate getPolicyYearStart() { return policyYearStart; }
@@ -109,4 +115,19 @@ public class LeaveBalanceOperation extends AuditedEntity {
     public UUID getRelatedEntryId() { return relatedEntryId; }
     public UUID getActorId() { return actorId; }
     public String getReason() { return reason; }
+
+    private static LeaveEntitlementSource sourceFor(LeaveBalanceOperationType operationType) {
+        return switch (operationType) {
+            case INITIAL_ALLOCATION -> LeaveEntitlementSource.UPFRONT_ALLOCATION;
+            case PERIODIC_ACCRUAL -> LeaveEntitlementSource.PERIODIC_ACCRUAL;
+            case CARRY_FORWARD -> LeaveEntitlementSource.CARRY_FORWARD;
+            case MANUAL_ADJUSTMENT -> LeaveEntitlementSource.VERIFIED_MANUAL_CREDIT;
+            case POLICY_ADJUSTMENT, ELIGIBILITY_ADJUSTMENT ->
+                    LeaveEntitlementSource.AUTHORIZED_RECONCILIATION_ADJUSTMENT;
+            case EXPIRY -> LeaveEntitlementSource.EXPIRY;
+            case CONSUMPTION -> LeaveEntitlementSource.CONSUMPTION;
+            case RESTORATION -> LeaveEntitlementSource.RESTORATION;
+            case REVERSAL -> LeaveEntitlementSource.REVERSAL;
+        };
+    }
 }

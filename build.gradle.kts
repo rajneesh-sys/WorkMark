@@ -53,6 +53,32 @@ dependencies {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+    systemProperty("workmark.test.runtimeClasspath", sourceSets.test.get().runtimeClasspath.asPath)
+}
+
+tasks.named<Test>("test") {
+    exclude(
+        "**/LeaveAccrualMultiReplicaProcessAcceptanceTest.class",
+        "**/LeaveAccrualApplicationWorkloadAcceptanceTest.class"
+    )
+}
+
+tasks.register<Test>("phase33ReplicaAcceptance") {
+    group = "verification"
+    description = "Runs the isolated independent-JVM tenant-claim acceptance harness."
+    dependsOn(tasks.named("testClasses"))
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    include("**/LeaveAccrualMultiReplicaProcessAcceptanceTest.class")
+}
+
+tasks.register<Test>("phase33WorkloadAcceptance") {
+    group = "verification"
+    description = "Runs isolated 1k/10k application scheduler workload acceptance tests."
+    dependsOn(tasks.named("testClasses"))
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    include("**/LeaveAccrualApplicationWorkloadAcceptanceTest.class")
 }
 
 tasks.bootJar {

@@ -9,4 +9,6 @@ import java.util.UUID;
 
 public interface LeavePolicyVersionDepartmentRepository extends JpaRepository<LeavePolicyVersionDepartment, Key> {
     List<LeavePolicyVersionDepartment> findAllByCompanyIdAndPolicyVersionId(UUID companyId, UUID policyVersionId);
+
+    List<LeavePolicyVersionDepartment> findAllByCompanyId(UUID companyId);
 }

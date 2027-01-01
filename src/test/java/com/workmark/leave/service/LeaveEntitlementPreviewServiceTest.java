@@ -91,8 +91,8 @@ class LeaveEntitlementPreviewServiceTest {
                 .thenReturn(BigDecimal.ZERO);
         when(timeZones.zoneFor(companyId)).thenReturn(ZoneOffset.UTC);
         LeaveEntitlementPreviewService service = new LeaveEntitlementPreviewService(employees,
-                employmentPeriods, employmentEvents, policies, policyDepartments, entries, operations,
-                calculator, timeZones, clock);
+                policies, policyDepartments, entries, operations, calculator, timeZones, clock,
+                new EmploymentEligibilityResolver(employmentPeriods, employmentEvents, timeZones, clock));
 
         LeaveEntitlementPreviewService.EntitlementPreview preview = service.previewEmployee(
                 companyId, employeeId, LeaveType.CASUAL, asOfDate);

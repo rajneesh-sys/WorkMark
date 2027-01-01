@@ -279,7 +279,8 @@ public class LeaveLedgerService {
     private void validateNegativeBalance(BigDecimal updatedBalance, LeavePolicy policy) {
         BigDecimal floor = policy.isAllowNegativeBalance()
                 ? policy.getNegativeBalanceFloorDays() : BigDecimal.ZERO;
-        if (floor == null || updatedBalance.compareTo(floor) < 0) {
+        if (updatedBalance.signum() < 0
+                && (floor == null || updatedBalance.compareTo(floor) < 0)) {
             throw new ApiException(HttpStatus.CONFLICT,
                     updatedBalance.signum() < 0
                             ? "The transaction exceeds the configured negative leave balance floor"

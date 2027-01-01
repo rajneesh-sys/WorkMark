@@ -88,6 +88,23 @@ app:
       trusted-proxies: ${TRUSTED_PROXY_CIDRS:}
   api-docs:
     public: ${SWAGGER_PUBLIC:false}
+  leave:
+    accrual:
+      scheduler:
+        mode: ${LEAVE_ACCRUAL_MODE:DISABLED}
+        interval-ms: ${LEAVE_ACCRUAL_INTERVAL_MS:3600000}
+        initial-delay-ms: ${LEAVE_ACCRUAL_INITIAL_DELAY_MS:120000}
+        tenant-batch-size: ${LEAVE_ACCRUAL_TENANT_BATCH_SIZE:10}
+        employee-batch-size: ${LEAVE_ACCRUAL_EMPLOYEE_BATCH_SIZE:100}
+        max-employees-per-tenant-per-run: ${LEAVE_ACCRUAL_MAX_EMPLOYEES_PER_TENANT:1000}
+        max-postings-per-employee-per-run: ${LEAVE_ACCRUAL_MAX_POSTINGS_PER_EMPLOYEE:12}
+        max-lookback-days: ${LEAVE_ACCRUAL_MAX_LOOKBACK_DAYS:1095}
+        lease-duration: ${LEAVE_ACCRUAL_LEASE_DURATION:PT10M}
+        max-consecutive-tenant-failures: ${LEAVE_ACCRUAL_MAX_CONSECUTIVE_FAILURES:5}
+        base-retry-delay: ${LEAVE_ACCRUAL_BASE_RETRY_DELAY:PT1M}
+        max-retry-delay: ${LEAVE_ACCRUAL_MAX_RETRY_DELAY:PT6H}
+        item-retention: ${LEAVE_ACCRUAL_ITEM_RETENTION:PT4320H}
+        retention-purge-batch-size: ${LEAVE_ACCRUAL_RETENTION_PURGE_BATCH_SIZE:1000}
   employee-import:
     max-file-bytes: ${EMPLOYEE_IMPORT_MAX_FILE_BYTES:2097152}
     max-rows: ${EMPLOYEE_IMPORT_MAX_ROWS:1000}

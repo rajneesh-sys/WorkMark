@@ -25,6 +25,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -76,6 +77,16 @@ public class LeaveAccrualLedgerService {
     public Optional<LeaveBalanceEntry> postAutomaticAccrual(UUID companyId, UUID employeeId,
                                                              LeavePolicyVersion policy,
                                                              Calculation calculation) {
+        return postAutomaticAccrual(companyId, employeeId, policy, calculation, null);
+    }
+
+    @Transactional
+    public Optional<LeaveBalanceEntry> postAutomaticAccrual(UUID companyId, UUID employeeId,
+                                                             LeavePolicyVersion policy,
+                                                             Calculation calculation, UUID schedulerRunId) {
+        if (schedulerRunId != null) {
+            requireSchedulerLease(companyId, schedulerRunId);
+        }
         LeavePolicyVersion persistedPolicy = requirePaidPolicy(companyId, policy);
         if (!persistedPolicy.isActive() || !persistedPolicy.isEligibilityFinalized()
                 || !persistedPolicy.isAutomaticAllocationEnabled()) {
@@ -89,7 +100,12 @@ public class LeaveAccrualLedgerService {
             throw conflict("Entitlement calculation does not match the policy version");
         }
         Employee employee = lockEmployee(companyId, employeeId);
+        if (schedulerRunId != null) {
+            requireSchedulerLease(companyId, schedulerRunId);
+        }
         validateNewEmployeeAutomaticEligibility(companyId, employee, persistedPolicy.getLeaveType());
+        expireDueCarryForwardBeforeMutation(companyId, employeeId, persistedPolicy.getLeaveType(),
+                LocalDate.now(clock.withZone(timeZones.zoneFor(companyId))), null);
 
         BigDecimal earnedSoFar = operations.sumEarnedEntitlement(companyId, employeeId,
                 persistedPolicy.getLeaveType(), persistedPolicy.getId(), calculation.policyYear().start(),
@@ -106,10 +122,7 @@ public class LeaveAccrualLedgerService {
         Instant postedAt = clock.instant();
         BigDecimal balanceBefore = balance(companyId, employeeId, persistedPolicy.getLeaveType(), postedAt);
         BigDecimal posted = capCredit(companyId, employeeId, persistedPolicy, requested, postedAt);
-        LeaveBalanceOperationType operationType = persistedPolicy.getCreditMethod()
-                == com.workmark.leave.entity.LeaveCreditMethod.UPFRONT
-                ? LeaveBalanceOperationType.INITIAL_ALLOCATION
-                : LeaveBalanceOperationType.PERIODIC_ACCRUAL;
+        LeaveBalanceOperationType operationType = accrualOperationType(persistedPolicy);
         LeaveTransactionType transactionType = operationType == LeaveBalanceOperationType.INITIAL_ALLOCATION
                 ? LeaveTransactionType.ALLOCATION : LeaveTransactionType.ACCRUAL;
         String key = accrualKey(operationType, persistedPolicy.getId(), calculation);
@@ -122,10 +135,24 @@ public class LeaveAccrualLedgerService {
         Optional<LeaveBalanceEntry> entry = record(companyId, employeeId, persistedPolicy.getLeaveType(),
                 operationType, transactionType, key,
                 persistedPolicy.getId(), calculation.policyYear().start(), calculation.accrualPeriod().start(),
-                calculation.accrualPeriod().end(), requested, requested, posted, null, null, reason,
+                calculation.accrualPeriod().end(),
+                requested, requested, posted, null, null, reason,
                 creditEffectiveAt(companyId, calculation));
         entry.ifPresent(credit -> applyDebtOffsets(companyId, employeeId, persistedPolicy.getLeaveType(),
                 credit, balanceBefore, postedAt));
+        BigDecimal deferredAmount = requested.subtract(posted).max(ZERO);
+        if (deferredAmount.signum() > 0
+                && persistedPolicy.getExcessEntitlementTreatment()
+                == com.workmark.leave.entity.LeaveExcessEntitlementTreatment.DEFERRED) {
+            UUID sourceOperationId = entry.map(LeaveBalanceEntry::getOperationId)
+                    .orElseGet(() -> operations
+                            .findByCompanyIdAndEmployeeIdAndLeaveTypeAndIdempotencyKey(
+                                    companyId, employeeId, persistedPolicy.getLeaveType(), key)
+                            .orElseThrow(() -> conflict("Deferred entitlement source operation is missing"))
+                            .getId());
+            createDeferredLot(companyId, employeeId, persistedPolicy, calculation,
+                    deferredAmount, sourceOperationId);
+        }
         return entry;
     }
 
@@ -143,6 +170,8 @@ public class LeaveAccrualLedgerService {
             throw new IllegalArgumentException("Leave ledger transaction must have a non-zero delta");
         }
         Employee employee = lockEmployee(companyId, employeeId);
+        expireDueCarryForwardBeforeMutation(companyId, employeeId, leaveType,
+                LocalDate.now(clock.withZone(timeZones.zoneFor(companyId))), actorId);
         BigDecimal currentBalance = balance(companyId, employeeId, leaveType, clock.instant());
         validateNegativeBalance(currentBalance.add(deltaDays), allowNegativeBalance,
                 negativeBalanceFloorDays);
@@ -184,6 +213,8 @@ public class LeaveAccrualLedgerService {
                                              boolean allowNegativeBalance,
                                              BigDecimal negativeBalanceFloorDays) {
         Employee employee = lockEmployee(companyId, employeeId);
+        expireDueCarryForwardBeforeMutation(companyId, employeeId, leaveType,
+                LocalDate.now(clock.withZone(timeZones.zoneFor(companyId))), actorId);
         BigDecimal currentBalance = balance(companyId, employeeId, leaveType, clock.instant());
         validateNegativeBalance(currentBalance.subtract(days), allowNegativeBalance,
                 negativeBalanceFloorDays);
@@ -202,6 +233,8 @@ public class LeaveAccrualLedgerService {
                                              BigDecimal days, UUID requestId, UUID actorId, String reason,
                                              LeavePolicyVersion policyVersion) {
         Employee employee = lockEmployee(companyId, employeeId);
+        expireDueCarryForwardBeforeMutation(companyId, employeeId, leaveType,
+                LocalDate.now(clock.withZone(timeZones.zoneFor(companyId))), actorId);
         LeaveBalanceEntry consumption = entries.findByCompanyIdAndEmployeeIdAndLeaveRequestIdAndTransactionType(
                 companyId, employeeId, requestId, LeaveTransactionType.CONSUMPTION)
                 .orElseThrow(() -> conflict("The original leave consumption could not be found"));
@@ -251,6 +284,30 @@ public class LeaveAccrualLedgerService {
                                                        String idempotencyKey, UUID policyVersionId,
                                                        LocalDate policyYearStart, LocalDate accrualPeriodStart,
                                                        LocalDate accrualPeriodEnd) {
+        return postAuthorizedAdjustment(companyId, employeeId, leaveType, operationType, deltaDays, actorId,
+                reason, idempotencyKey, policyVersionId, policyYearStart, accrualPeriodStart,
+                accrualPeriodEnd, null, null);
+    }
+
+    public LeaveBalanceEntry postDeferredEntitlementRelease(UUID companyId, UUID employeeId, LeaveType leaveType,
+                                                             BigDecimal deltaDays, UUID actorId, String reason,
+                                                             String idempotencyKey, UUID policyVersionId,
+                                                             LocalDate policyYearStart, LocalDate accrualPeriodStart,
+                                                             LocalDate accrualPeriodEnd, Instant expiresAt,
+                                                             UUID deferredEntitlementId) {
+        return postAuthorizedAdjustment(companyId, employeeId, leaveType,
+                LeaveBalanceOperationType.POLICY_ADJUSTMENT, deltaDays, actorId, reason, idempotencyKey,
+                policyVersionId, policyYearStart, accrualPeriodStart, accrualPeriodEnd,
+                expiresAt, deferredEntitlementId);
+    }
+
+    private LeaveBalanceEntry postAuthorizedAdjustment(UUID companyId, UUID employeeId, LeaveType leaveType,
+                                                        LeaveBalanceOperationType operationType,
+                                                        BigDecimal deltaDays, UUID actorId, String reason,
+                                                        String idempotencyKey, UUID policyVersionId,
+                                                        LocalDate policyYearStart, LocalDate accrualPeriodStart,
+                                                        LocalDate accrualPeriodEnd, Instant expiresAt,
+                                                        UUID deferredEntitlementId) {
         if (operationType != LeaveBalanceOperationType.POLICY_ADJUSTMENT
                 && operationType != LeaveBalanceOperationType.ELIGIBILITY_ADJUSTMENT) {
             throw new IllegalArgumentException("Only policy or eligibility adjustments are supported here");
@@ -276,7 +333,12 @@ public class LeaveAccrualLedgerService {
                     accrualPeriodStart, accrualPeriodEnd, BigDecimal.ZERO.setScale(2), deltaDays, null)) {
                 throw conflict("The idempotency key was already used for a different leave operation");
             }
-            return entries.findByOperationId(operation.getId()).orElse(null);
+            LeaveBalanceEntry prior = entries.findByOperationId(operation.getId()).orElse(null);
+            if (prior != null && (!java.util.Objects.equals(prior.getExpiresAt(), expiresAt)
+                    || !java.util.Objects.equals(prior.getDeferredEntitlementId(), deferredEntitlementId))) {
+                throw conflict("The idempotency key was already used for different deferred entitlement");
+            }
+            return prior;
         }
         BigDecimal current = balance(companyId, employeeId, leaveType, clock.instant());
         validateNegativeBalance(companyId, leaveType, policy, current.add(deltaDays));
@@ -287,7 +349,7 @@ public class LeaveAccrualLedgerService {
         LeaveBalanceEntry entry = record(companyId, employee.getId(), leaveType, operationType,
                 transactionType, idempotencyKey, policyVersionId, policyYearStart, accrualPeriodStart,
                 accrualPeriodEnd, BigDecimal.ZERO.setScale(2), deltaDays, posted, null, actorId,
-                reason.trim(), clock.instant()).orElse(null);
+                reason.trim(), clock.instant(), expiresAt, null, deferredEntitlementId).orElse(null);
         if (entry != null && posted.signum() > 0) {
             applyDebtOffsets(companyId, employeeId, leaveType, entry, current, clock.instant());
         } else if (entry != null && posted.signum() < 0) {
@@ -411,13 +473,26 @@ public class LeaveAccrualLedgerService {
     @Transactional
     public List<LeaveBalanceEntry> carryForward(UUID companyId, UUID employeeId, LeaveType leaveType,
                                                 PolicyYear previousYear, UUID actorId, String reason) {
+        return carryForward(companyId, employeeId, leaveType, previousYear, actorId, reason, null);
+    }
+
+    @Transactional
+    public List<LeaveBalanceEntry> carryForward(UUID companyId, UUID employeeId, LeaveType leaveType,
+                                                PolicyYear previousYear, UUID actorId, String reason,
+                                                UUID schedulerRunId) {
         if (leaveType == LeaveType.UNPAID) {
             return List.of();
         }
         if (actorId == null || reason == null || reason.isBlank()) {
             throw new IllegalArgumentException("Carry-forward requires an authorized actor and reason");
         }
+        if (schedulerRunId != null) {
+            requireSchedulerLease(companyId, schedulerRunId);
+        }
         lockEmployee(companyId, employeeId);
+        if (schedulerRunId != null) {
+            requireSchedulerLease(companyId, schedulerRunId);
+        }
         requireTrackedHistory(companyId, employeeId, leaveType);
         LeavePolicyVersion policy = policies.findEffective(companyId, leaveType, previousYear.end()).stream()
                 .filter(LeavePolicyVersion::isActive)
@@ -456,7 +531,7 @@ public class LeaveAccrualLedgerService {
                             LeaveBalanceOperationType.CARRY_FORWARD, LeaveTransactionType.CARRY_FORWARD, key,
                             policy.getId(), previousYear.start(), previousYear.start(), previousYear.end(),
                             BigDecimal.ZERO.setScale(2), carryAmount, carryAmount, null, actorId, reason.trim(),
-                            effectiveAt, expiresAt, source.getId()).orElse(null);
+                            effectiveAt, expiresAt, source.getId(), source.getDeferredEntitlementId()).orElse(null);
                     if (carry != null) {
                         created.add(carry);
                         remainingLimit = remainingLimit.subtract(carryAmount);
@@ -475,7 +550,7 @@ public class LeaveAccrualLedgerService {
                         source.getPolicyVersionId(), previousYear.start(), source.getAccrualPeriodStart(),
                         source.getAccrualPeriodEnd(), BigDecimal.ZERO.setScale(2), expiryDelta, expiryDelta,
                         null, actorId, "Unused policy-year entitlement expired at year end",
-                        effectiveAt, null, source.getId()).orElse(null);
+                        effectiveAt, null, source.getId(), source.getDeferredEntitlementId()).orElse(null);
                 if (expiry != null) {
                     addAllocation(source, expiry, "EXPIRY", lotRemaining);
                     created.add(expiry);
@@ -486,16 +561,92 @@ public class LeaveAccrualLedgerService {
         return List.copyOf(created);
     }
 
-    @Transactional
-    public List<LeaveBalanceEntry> expireCarryForward(UUID companyId, UUID employeeId, LeaveType leaveType,
-                                                      LocalDate asOfDate, UUID actorId, String reason) {
+    @Transactional(readOnly = true)
+    public List<CarryForwardPreview> previewCarryForward(UUID companyId, UUID employeeId,
+                                                         LeaveType leaveType, PolicyYear previousYear) {
         if (leaveType == LeaveType.UNPAID) {
             return List.of();
         }
-        if (actorId == null || reason == null || reason.isBlank()) {
-            throw new IllegalArgumentException("Expiry requires an authorized actor and reason");
+        LeavePolicyVersion policy = policies.findEffective(companyId, leaveType, previousYear.end()).stream()
+                .filter(LeavePolicyVersion::isActive)
+                .filter(LeavePolicyVersion::isEligibilityFinalized)
+                .findFirst().orElse(null);
+        if (policy == null) {
+            return List.of();
+        }
+        Instant now = clock.instant();
+        BigDecimal remainingLimit = policy.getCarryForwardLimitDays().setScale(2, RoundingMode.UNNECESSARY)
+                .subtract(sumCarryForward(companyId, employeeId, leaveType, previousYear.start()));
+        BigDecimal availableBalance = balance(companyId, employeeId, leaveType, now).max(ZERO);
+        List<LeaveBalanceEntry> sourceLots = entries.findAccrualLotsForPolicyYear(
+                companyId, employeeId, leaveType.name(), previousYear.start(), now);
+        List<CarryForwardPreview> proposals = new ArrayList<>();
+        Instant effectiveAt = effectiveAt(previousYear, companyId);
+        for (LeaveBalanceEntry source : sourceLots) {
+            Boolean retired = jdbc.queryForObject("""
+                    select exists (
+                        select 1 from leave_balance_source_lot_retirements
+                        where company_id = ? and source_entry_id = ?
+                          and retirement_reason = 'POLICY_YEAR_END'
+                    )
+                    """, Boolean.class, companyId, source.getId());
+            if (Boolean.TRUE.equals(retired)) {
+                continue;
+            }
+            BigDecimal lotRemaining = remainingLot(companyId, source.getId()).max(ZERO);
+            if (lotRemaining.signum() <= 0) {
+                continue;
+            }
+            String carryKey = "carry-forward:" + previousYear.start() + ":" + source.getId();
+            boolean carryExists = operations
+                    .findByCompanyIdAndEmployeeIdAndLeaveTypeAndIdempotencyKey(
+                            companyId, employeeId, leaveType, carryKey)
+                    .isPresent();
+            if (!carryExists && remainingLimit.signum() > 0 && availableBalance.signum() > 0) {
+                BigDecimal carryAmount = lotRemaining.min(remainingLimit).min(availableBalance)
+                        .setScale(2, RoundingMode.DOWN);
+                if (carryAmount.signum() > 0) {
+                    proposals.add(new CarryForwardPreview(false, source, carryAmount,
+                            effectiveAt.atZone(timeZones.zoneFor(companyId)).toLocalDate()));
+                    remainingLimit = remainingLimit.subtract(carryAmount);
+                    availableBalance = availableBalance.add(carryAmount);
+                }
+            }
+            boolean expiryExists = operations
+                    .existsByCompanyIdAndEmployeeIdAndLeaveTypeAndOperationTypeAndRelatedEntryId(
+                            companyId, employeeId, leaveType, LeaveBalanceOperationType.EXPIRY, source.getId());
+            if (!expiryExists) {
+                proposals.add(new CarryForwardPreview(true, source, lotRemaining,
+                        effectiveAt.atZone(timeZones.zoneFor(companyId)).toLocalDate()));
+                availableBalance = availableBalance.subtract(lotRemaining);
+            }
+        }
+        return List.copyOf(proposals);
+    }
+
+    @Transactional
+    public List<LeaveBalanceEntry> expireCarryForward(UUID companyId, UUID employeeId, LeaveType leaveType,
+                                                      LocalDate asOfDate, UUID actorId, String reason) {
+        return expireCarryForward(companyId, employeeId, leaveType, asOfDate, actorId, reason, null);
+    }
+
+    @Transactional
+    public List<LeaveBalanceEntry> expireCarryForward(UUID companyId, UUID employeeId, LeaveType leaveType,
+                                                      LocalDate asOfDate, UUID actorId, String reason,
+                                                      UUID schedulerRunId) {
+        if (leaveType == LeaveType.UNPAID) {
+            return List.of();
+        }
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("Expiry requires an audit reason");
+        }
+        if (schedulerRunId != null) {
+            requireSchedulerLease(companyId, schedulerRunId);
         }
         lockEmployee(companyId, employeeId);
+        if (schedulerRunId != null) {
+            requireSchedulerLease(companyId, schedulerRunId);
+        }
         requireTrackedHistory(companyId, employeeId, leaveType);
         ZoneId zone = timeZones.zoneFor(companyId);
         Instant asOf = asOfDate.atStartOfDay(zone).toInstant();
@@ -521,13 +672,72 @@ public class LeaveAccrualLedgerService {
                     policy.getId(), lot.getPolicyYearStart(), lot.getAccrualPeriodStart(),
                     lot.getAccrualPeriodEnd(), BigDecimal.ZERO.setScale(2), remaining.negate(),
                     remaining.negate(), null, actorId, reason.trim(),
-                    expiryDate.atStartOfDay(zone).toInstant(), null, lot.getId()).orElse(null);
+                    expiryDate.atStartOfDay(zone).toInstant(), null, lot.getId(),
+                    lot.getDeferredEntitlementId()).orElse(null);
             if (entry != null) {
                 addAllocation(lot, entry, "EXPIRY", remaining);
                 created.add(entry);
             }
         }
         return List.copyOf(created);
+    }
+
+    @Transactional(readOnly = true)
+    public List<LeaveBalanceEntry> previewExpiredEntitlements(UUID companyId, UUID employeeId,
+                                                              LeaveType leaveType, LocalDate asOfDate) {
+        if (leaveType == LeaveType.UNPAID) {
+            return List.of();
+        }
+        ZoneId zone = timeZones.zoneFor(companyId);
+        Instant asOf = asOfDate.atStartOfDay(zone).toInstant();
+        List<LeaveBalanceEntry> dueLots = entries.findExpiredCarryForwardLots(
+                companyId, employeeId, leaveType.name(), asOf);
+        return dueLots.stream()
+                .filter(lot -> !operations.existsByCompanyIdAndEmployeeIdAndLeaveTypeAndOperationTypeAndRelatedEntryId(
+                        companyId, employeeId, leaveType, LeaveBalanceOperationType.EXPIRY, lot.getId()))
+                .filter(lot -> remainingLot(companyId, lot.getId()).signum() > 0)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public BigDecimal remainingEntitlement(LeaveBalanceEntry source) {
+        return remainingLot(source.getCompanyId(), source.getId()).max(ZERO)
+                .setScale(2, RoundingMode.DOWN);
+    }
+
+    @Transactional
+    public List<LeaveBalanceEntry> expireDueCarryForwardBeforeMutation(UUID companyId, UUID employeeId,
+                                                                        LeaveType leaveType,
+                                                                        LocalDate asOfDate,
+                                                                        UUID actorId) {
+        return expireDueCarryForwardBeforeMutation(companyId, employeeId, leaveType,
+                asOfDate, actorId, null);
+    }
+
+    @Transactional
+    public List<LeaveBalanceEntry> expireDueCarryForwardBeforeMutation(UUID companyId, UUID employeeId,
+                                                                        LeaveType leaveType,
+                                                                        LocalDate asOfDate,
+                                                                        UUID actorId, UUID schedulerRunId) {
+        if (leaveType == LeaveType.UNPAID) {
+            return List.of();
+        }
+        if (schedulerRunId != null) {
+            requireSchedulerLease(companyId, schedulerRunId);
+        }
+        if (entries.hasUntrackedEntries(companyId, employeeId, leaveType.name())) {
+            return List.of();
+        }
+        if (!entries.hasUnexpiredDueCarryForward(companyId, employeeId, leaveType.name(),
+                asOfDate.atStartOfDay(timeZones.zoneFor(companyId)).toInstant())) {
+            return List.of();
+        }
+        lockEmployee(companyId, employeeId);
+        if (schedulerRunId != null) {
+            requireSchedulerLease(companyId, schedulerRunId);
+        }
+        return expireCarryForward(companyId, employeeId, leaveType, asOfDate, actorId,
+                "Strict-boundary expiry reconciliation before an entitlement mutation", schedulerRunId);
     }
 
     private Optional<LeaveBalanceEntry> record(UUID companyId, UUID employeeId, LeaveType leaveType,
@@ -565,6 +775,21 @@ public class LeaveAccrualLedgerService {
                                                BigDecimal postedDelta, UUID leaveRequestId, UUID actorId,
                                                String reason, Instant effectiveAt, Instant expiresAt,
                                                UUID relatedEntryId) {
+        return record(companyId, employeeId, leaveType, operationType, transactionType, key,
+                policyVersionId, policyYearStart, periodStart, periodEnd, entitlementDelta,
+                requestedDelta, postedDelta, leaveRequestId, actorId, reason, effectiveAt,
+                expiresAt, relatedEntryId, null);
+    }
+
+    private Optional<LeaveBalanceEntry> record(UUID companyId, UUID employeeId, LeaveType leaveType,
+                                               LeaveBalanceOperationType operationType,
+                                               LeaveTransactionType transactionType, String key,
+                                               UUID policyVersionId, LocalDate policyYearStart,
+                                               LocalDate periodStart, LocalDate periodEnd,
+                                               BigDecimal entitlementDelta, BigDecimal requestedDelta,
+                                               BigDecimal postedDelta, UUID leaveRequestId, UUID actorId,
+                                               String reason, Instant effectiveAt, Instant expiresAt,
+                                               UUID relatedEntryId, UUID deferredEntitlementId) {
         Optional<LeaveBalanceOperation> existing = operations
                 .findByCompanyIdAndEmployeeIdAndLeaveTypeAndIdempotencyKey(
                         companyId, employeeId, leaveType, key);
@@ -585,7 +810,7 @@ public class LeaveAccrualLedgerService {
         }
         LeaveBalanceEntry entry = new LeaveBalanceEntry(companyId, employeeId, leaveType, transactionType,
                 postedDelta, leaveRequestId, actorId, reason, effectiveAt, expiresAt, operation.getId(),
-                policyVersionId, policyYearStart, periodStart, periodEnd, relatedEntryId);
+                policyVersionId, policyYearStart, periodStart, periodEnd, relatedEntryId, deferredEntitlementId);
         try {
             return Optional.of(entries.saveAndFlush(entry));
         } catch (DataIntegrityViolationException exception) {
@@ -647,7 +872,8 @@ public class LeaveAccrualLedgerService {
     private void validateNegativeBalance(BigDecimal updatedBalance, boolean allowNegativeBalance,
                                          BigDecimal negativeBalanceFloorDays) {
         BigDecimal floor = allowNegativeBalance ? negativeBalanceFloorDays : BigDecimal.ZERO;
-        if (floor == null || updatedBalance.compareTo(floor) < 0) {
+        if (updatedBalance.signum() < 0
+                && (floor == null || updatedBalance.compareTo(floor) < 0)) {
             throw conflict(updatedBalance.signum() < 0
                     ? "The transaction exceeds the configured negative leave balance floor"
                     : "The transaction would create an invalid leave balance");
@@ -872,9 +1098,96 @@ public class LeaveAccrualLedgerService {
     }
 
     private String accrualKey(LeaveBalanceOperationType type, UUID policyVersionId, Calculation calculation) {
+        return accrualOperationKey(type, policyVersionId, calculation.policyYear(), calculation.accrualPeriod());
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void requireSchedulerLease(UUID companyId, UUID runId) {
+        Timestamp leaseExpiresAt = jdbc.query("""
+                select lease_expires_at
+                from leave_accrual_tenant_claims
+                where company_id = ? and lease_run_id = ?
+                for update
+                """, rs -> rs.next() ? rs.getTimestamp("lease_expires_at") : null, companyId, runId);
+        if (leaseExpiresAt == null || leaseExpiresAt.toInstant().isBefore(clock.instant())) {
+            throw conflict("Stale scheduler lease cannot post automatic entitlement");
+        }
+    }
+
+    private void createDeferredLot(UUID companyId, UUID employeeId, LeavePolicyVersion policy,
+                                   Calculation calculation, BigDecimal amount, UUID ledgerOperationId) {
+        if (policy.getExcessEntitlementTreatment()
+                != com.workmark.leave.entity.LeaveExcessEntitlementTreatment.DEFERRED) {
+            throw conflict("Deferred entitlement is not permitted by this policy");
+        }
+        String key = "deferred-create:" + employeeId + ":" + policy.getId() + ":" + calculation.policyYear().start()
+                + ":" + calculation.accrualPeriod().start() + ":" + calculation.accrualPeriod().end();
+        UUID operationId = UUID.nameUUIDFromBytes(key.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        Instant effectiveAt = creditEffectiveAt(companyId, calculation);
+        Instant expiresAt = policy.getCarryForwardExpiryMonths() == 0 ? null
+                : calculation.accrualPeriod().end().plusMonths(policy.getCarryForwardExpiryMonths())
+                        .atStartOfDay(timeZones.zoneFor(companyId)).toInstant();
+        boolean carryForwardPolicy = policy.getCarryForwardLimitDays() != null
+                && policy.getCarryForwardLimitDays().signum() > 0;
+
+        int inserted = jdbc.update("""
+                insert into leave_deferred_entitlements
+                    (id, company_id, employee_id, leave_type, policy_version_id, policy_year_start,
+                     accrual_period_start, accrual_period_end, effective_at, expires_at,
+                     earned_amount, remaining_amount, released_amount, expired_amount, state,
+                     creation_operation_id, carry_forward_policy, carry_forward_remaining,
+                     carry_forward_expires_at, row_version, created_at, updated_at)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, 0.00, 'AVAILABLE',
+                        ?, ?, ?, ?, 0, ?, ?)
+                on conflict (creation_operation_id) do nothing
+                """, UUID.nameUUIDFromBytes(("lot:" + key).getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                companyId, employeeId, policy.getLeaveType().name(), policy.getId(),
+                calculation.policyYear().start(), calculation.accrualPeriod().start(),
+                calculation.accrualPeriod().end(), Timestamp.from(effectiveAt),
+                expiresAt == null ? null : Timestamp.from(expiresAt),
+                amount, amount, operationId, carryForwardPolicy,
+                carryForwardPolicy ? amount : BigDecimal.ZERO.setScale(2),
+                expiresAt == null ? null : Timestamp.from(expiresAt),
+                Timestamp.from(clock.instant()), Timestamp.from(clock.instant()));
+        if (inserted > 0) {
+            UUID lotId = UUID.nameUUIDFromBytes(("lot:" + key).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            jdbc.update("""
+                    insert into leave_deferred_entitlement_operations
+                        (id, company_id, employee_id, leave_type, deferred_entitlement_id, operation_type,
+                         idempotency_key, ledger_operation_id, effective_at, created_at, updated_at)
+                    values (?, ?, ?, ?, ?, 'CREATE', ?, ?, ?, ?, ?)
+                    on conflict (company_id, employee_id, leave_type, idempotency_key) do nothing
+                    """, UUID.randomUUID(), companyId, employeeId, policy.getLeaveType().name(),
+                    lotId, key, ledgerOperationId, Timestamp.from(effectiveAt),
+                    Timestamp.from(clock.instant()), Timestamp.from(clock.instant()));
+            jdbc.update("""
+                    insert into leave_deferred_entitlement_events
+                        (id, company_id, employee_id, leave_type, deferred_entitlement_id, event_type,
+                         amount, effective_at, posting_operation_id, policy_version_id,
+                         policy_year_start, accrual_period_start, accrual_period_end, reason,
+                         created_at, updated_at)
+                    values (?, ?, ?, ?, ?, 'CREATED', ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)
+                    """, UUID.randomUUID(), companyId, employeeId, policy.getLeaveType().name(),
+                    UUID.nameUUIDFromBytes(("lot:" + key).getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                    amount, Timestamp.from(effectiveAt), policy.getId(), calculation.policyYear().start(),
+                    calculation.accrualPeriod().start(), calculation.accrualPeriod().end(),
+                    "Earned entitlement exceeded the configured maximum balance",
+                    Timestamp.from(clock.instant()), Timestamp.from(clock.instant()));
+        }
+    }
+
+    /** Stable business identity of an automatic accrual operation; shared with the Phase 3 scheduler. */
+    public static String accrualOperationKey(LeaveBalanceOperationType type, UUID policyVersionId,
+                                             PolicyYear policyYear,
+                                             LeavePolicyCalendar.AccrualPeriod accrualPeriod) {
         return type.name().toLowerCase(java.util.Locale.ROOT) + ":" + policyVersionId + ":"
-                + calculation.policyYear().start() + ":" + calculation.accrualPeriod().start()
-                + ":" + calculation.accrualPeriod().end();
+                + policyYear.start() + ":" + accrualPeriod.start() + ":" + accrualPeriod.end();
+    }
+
+    public static LeaveBalanceOperationType accrualOperationType(LeavePolicyVersion policy) {
+        return policy.getCreditMethod() == com.workmark.leave.entity.LeaveCreditMethod.UPFRONT
+                ? LeaveBalanceOperationType.INITIAL_ALLOCATION
+                : LeaveBalanceOperationType.PERIODIC_ACCRUAL;
     }
 
     private ApiException conflict(String message) {
@@ -883,4 +1196,7 @@ public class LeaveAccrualLedgerService {
 
     private record DebitEntry(UUID id, BigDecimal deltaDays) {}
     private record RestoredSource(UUID sourceEntryId, BigDecimal amountDays) {}
+
+    public record CarryForwardPreview(boolean expiry, LeaveBalanceEntry source,
+                                      BigDecimal amount, LocalDate effectiveDate) {}
 }
