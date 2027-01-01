@@ -117,7 +117,6 @@ public class LeaveAccrualTenantProcessor {
                             companyId).stream()
                     .filter(version -> version.getLeaveType() != LeaveType.UNPAID)
                     .filter(version -> !version.getEffectiveFrom().isAfter(today))
-                    .filter(version -> version.getEffectiveTo() == null || !version.getEffectiveTo().isBefore(today))
                     .toList();
 
             Map<LeaveType, List<LeaveAccrualTenantContext.PolicyVersionScope>> byType =
@@ -154,7 +153,7 @@ public class LeaveAccrualTenantProcessor {
                     decision.authorizedActor(), byType, Map.copyOf(versionsById),
                     List.of(), counters);
 
-            UUID after = claims.cursor(companyId).employeeId();
+            UUID after = claims.cursor(companyId, decision.mode());
             int processed = 0;
             UUID nextCursor = after;
             boolean passCompleted = true;
@@ -184,6 +183,9 @@ public class LeaveAccrualTenantProcessor {
                 if (batch.size() < properties.getEmployeeBatchSize()) {
                     break;
                 }
+            }
+            if (processed >= properties.getMaxEmployeesPerTenantPerRun() && nextCursor != null) {
+                passCompleted = employees.findBatchAfter(companyId, nextCursor, 1).isEmpty();
             }
             if (processed == 0) {
                 passCompleted = true;

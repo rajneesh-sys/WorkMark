@@ -74,7 +74,8 @@ public interface LeaveBalanceEntryRepository extends JpaRepository<LeaveBalanceE
             select coalesce(sum(delta_days), 0.00)
             from leave_balance_entries
             where company_id = :companyId and employee_id = :employeeId and leave_type = :leaveType
-              and transaction_type = 'CARRY_FORWARD'
+              and transaction_type in ('CARRY_FORWARD', 'POLICY_ADJUSTMENT')
+              and policy_version_id is not null
               and effective_at >= :from and effective_at < :to
             """, nativeQuery = true)
     BigDecimal carryForwardAllocation(@Param("companyId") UUID companyId, @Param("employeeId") UUID employeeId,
@@ -160,7 +161,7 @@ public interface LeaveBalanceEntryRepository extends JpaRepository<LeaveBalanceE
             select *
             from leave_balance_entries
             where company_id = :companyId and employee_id = :employeeId and leave_type = :leaveType
-              and transaction_type = 'CARRY_FORWARD'
+              and transaction_type in ('CARRY_FORWARD', 'POLICY_ADJUSTMENT')
               and expires_at is not null and expires_at <= :asOf
               and effective_at <= :asOf
             order by expires_at, effective_at, id
@@ -185,7 +186,8 @@ public interface LeaveBalanceEntryRepository extends JpaRepository<LeaveBalanceE
 
     /** Policy years that still hold tracked accrual lots not yet retired by a year-end carry-forward. */
     @Query(value = """
-            select distinct source.policy_year_start as policyYearStart, source.policy_version_id as policyVersionId
+            select distinct source.policy_year_start as "policyYearStart",
+                            source.policy_version_id as "policyVersionId"
             from leave_balance_entries source
             where source.company_id = :companyId and source.employee_id = :employeeId
               and source.leave_type = :leaveType
@@ -208,7 +210,8 @@ public interface LeaveBalanceEntryRepository extends JpaRepository<LeaveBalanceE
                 select 1 from leave_balance_entries lot
                 where lot.company_id = :companyId and lot.employee_id = :employeeId
                   and lot.leave_type = :leaveType
-                  and lot.transaction_type = 'CARRY_FORWARD'
+                  and lot.transaction_type in ('CARRY_FORWARD', 'POLICY_ADJUSTMENT')
+                  and lot.policy_version_id is not null
                   and lot.expires_at is not null and lot.expires_at <= :asOf
                   and lot.effective_at <= :asOf
                   and not exists (

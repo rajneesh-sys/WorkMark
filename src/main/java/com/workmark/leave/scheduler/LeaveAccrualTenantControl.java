@@ -26,8 +26,11 @@ public class LeaveAccrualTenantControl extends AuditedEntity {
     @Column(nullable = false, length = 1000)
     private String reason;
 
-    @Column(name = "authorized_by", nullable = false)
+    @Column(name = "authorized_by")
     private UUID authorizedBy;
+
+    @Column(name = "platform_authorized_by")
+    private UUID platformAuthorizedBy;
 
     @Column(name = "effective_at", nullable = false)
     private Instant effectiveAt;
@@ -44,15 +47,15 @@ public class LeaveAccrualTenantControl extends AuditedEntity {
         this.processingMode = processingMode;
         this.reason = reason;
         this.authorizedBy = authorizedBy;
+        this.platformAuthorizedBy = null;
         this.effectiveAt = effectiveAt;
     }
 
     public void change(LeaveAccrualProcessingMode mode, String reason, UUID authorizedBy, Instant effectiveAt) {
         this.processingMode = mode;
         this.reason = reason;
-        if (authorizedBy != null) {
-            this.authorizedBy = authorizedBy;
-        }
+        this.authorizedBy = authorizedBy;
+        this.platformAuthorizedBy = null;
         this.effectiveAt = effectiveAt;
     }
 
@@ -60,6 +63,7 @@ public class LeaveAccrualTenantControl extends AuditedEntity {
     public LeaveAccrualProcessingMode getProcessingMode() { return processingMode; }
     public String getReason() { return reason; }
     public UUID getAuthorizedBy() { return authorizedBy; }
+    public UUID getPlatformAuthorizedBy() { return platformAuthorizedBy; }
     public Instant getEffectiveAt() { return effectiveAt; }
     public long getRowVersion() { return rowVersion; }
 }

@@ -30,7 +30,7 @@ CREATE TABLE leave_accrual_eligibility (
     status VARCHAR(24) NOT NULL
         CHECK (status IN ('PENDING', 'VERIFIED_NEW_HIRE', 'RECONCILED', 'EXCLUDED')),
     source VARCHAR(24) NOT NULL
-        CHECK (source IN ('LEGACY_BACKFILL', 'VERIFIED_HIRE', 'BULK_IMPORT', 'REVIEW')),
+        CHECK (source IN ('LEGACY_BACKFILL', 'VERIFIED_HIRE', 'BULK_IMPORT', 'REVIEW', 'INVALIDATION')),
     reason VARCHAR(1000) NOT NULL CHECK (length(trim(reason)) > 0),
     last_reviewed_by UUID,
     last_reviewed_at TIMESTAMPTZ,

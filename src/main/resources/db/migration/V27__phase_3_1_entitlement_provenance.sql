@@ -1,6 +1,8 @@
 ALTER TABLE leave_balance_operations
     ADD COLUMN entitlement_source VARCHAR(40);
 
+ALTER TABLE leave_balance_operations DISABLE TRIGGER trg_leave_balance_operations_immutable;
+
 UPDATE leave_balance_operations
 SET entitlement_source = CASE operation_type
     WHEN 'INITIAL_ALLOCATION' THEN 'UPFRONT_ALLOCATION'
@@ -15,6 +17,8 @@ SET entitlement_source = CASE operation_type
     WHEN 'REVERSAL' THEN 'REVERSAL'
 END
 WHERE entitlement_source IS NULL;
+
+ALTER TABLE leave_balance_operations ENABLE TRIGGER trg_leave_balance_operations_immutable;
 
 ALTER TABLE leave_balance_operations
     ALTER COLUMN entitlement_source SET NOT NULL,

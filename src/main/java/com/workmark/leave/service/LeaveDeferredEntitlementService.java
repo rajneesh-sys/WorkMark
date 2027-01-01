@@ -2,12 +2,12 @@ package com.workmark.leave.service;
 
 import com.workmark.company.entity.CompanyStatus;
 import com.workmark.company.repository.CompanyRepository;
+import com.workmark.company.service.CompanyTimeZoneResolver;
 import com.workmark.employee.entity.Employee;
 import com.workmark.employee.entity.EmployeeStatus;
 import com.workmark.employee.repository.EmployeeRepository;
 import com.workmark.leave.entity.LeaveAccrualEligibilityStatus;
 import com.workmark.leave.entity.LeaveDeferredEntitlement;
-import com.workmark.leave.entity.LeaveBalanceOperationType;
 import com.workmark.leave.entity.LeaveExcessEntitlementTreatment;
 import com.workmark.leave.entity.LeavePolicyVersion;
 import com.workmark.leave.entity.LeaveType;
@@ -15,7 +15,7 @@ import com.workmark.leave.repository.LeaveAccrualEligibilityRepository;
 import com.workmark.leave.repository.LeaveBalanceEntryRepository;
 import com.workmark.leave.repository.LeaveDeferredEntitlementRepository;
 import com.workmark.leave.repository.LeavePolicyVersionRepository;
-import org.springframework.http.HttpStatus;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,12 +26,14 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 
 /** Transactional deferred-entitlement state and ledger-credit release orchestration. */
 @Service
 public class LeaveDeferredEntitlementService {
+    private static final int MAX_LOTS_PER_LIFECYCLE_CALL = 10_000;
     private final LeaveDeferredEntitlementRepository deferred;
     private final LeaveAccrualLedgerService ledger;
     private final LeaveBalanceEntryRepository entries;
@@ -39,6 +41,7 @@ public class LeaveDeferredEntitlementService {
     private final LeaveAccrualEligibilityRepository eligibility;
     private final EmployeeRepository employees;
     private final CompanyRepository companies;
+    private final CompanyTimeZoneResolver timeZones;
     private final JdbcTemplate jdbc;
     private final Clock clock;
 
@@ -48,7 +51,7 @@ public class LeaveDeferredEntitlementService {
                                            LeavePolicyVersionRepository policies,
                                            LeaveAccrualEligibilityRepository eligibility,
                                            EmployeeRepository employees,
-                                           CompanyRepository companies,
+                                           CompanyRepository companies, CompanyTimeZoneResolver timeZones,
                                            JdbcTemplate jdbc, Clock clock) {
         this.deferred = deferred;
         this.ledger = ledger;
@@ -57,6 +60,7 @@ public class LeaveDeferredEntitlementService {
         this.eligibility = eligibility;
         this.employees = employees;
         this.companies = companies;
+        this.timeZones = timeZones;
         this.jdbc = jdbc;
         this.clock = clock;
     }
@@ -64,18 +68,31 @@ public class LeaveDeferredEntitlementService {
     @Transactional
     public int releaseEligible(UUID companyId, UUID employeeId, LeaveType leaveType,
                                UUID runId, LocalDate asOfDate, UUID actorId) {
+        return releaseEligible(companyId, employeeId, leaveType, runId, asOfDate, actorId,
+                MAX_LOTS_PER_LIFECYCLE_CALL);
+    }
+
+    @Transactional
+    public int releaseEligible(UUID companyId, UUID employeeId, LeaveType leaveType,
+                               UUID runId, LocalDate asOfDate, UUID actorId, int limit) {
         if (leaveType == LeaveType.UNPAID) {
             return 0;
         }
+        if (limit < 1) {
+            return 0;
+        }
         if (runId != null) {
-            requireSchedulerLease(companyId, runId);
+            ledger.requireSchedulerLease(companyId, runId);
         }
         Employee employee = employees.findForUpdateByIdAndCompanyId(employeeId, companyId)
                 .orElse(null);
+        var company = companies.findById(companyId).orElse(null);
         if (employee == null || employee.getStatus() != EmployeeStatus.ACTIVE
-                || companies.findById(companyId).orElse(null) == null
-                || companies.findById(companyId).orElseThrow().getStatus() != CompanyStatus.ACTIVE) {
+                || company == null || company.getStatus() != CompanyStatus.ACTIVE) {
             return 0;
+        }
+        if (runId != null) {
+            ledger.requireSchedulerLease(companyId, runId);
         }
         LeaveAccrualEligibilityStatus enrollment = eligibility
                 .findByCompanyIdAndEmployeeIdAndLeaveType(companyId, employeeId, leaveType)
@@ -88,12 +105,15 @@ public class LeaveDeferredEntitlementService {
 
         Instant now = clock.instant();
         List<LeaveDeferredEntitlement> lots = deferred.findReleaseOrderForUpdate(
-                companyId, employeeId, leaveType, now);
+                companyId, employeeId, leaveType, now, PageRequest.of(0,
+                        Math.min(limit, MAX_LOTS_PER_LIFECYCLE_CALL)));
+        if (runId != null) {
+            ledger.requireSchedulerLease(companyId, runId);
+        }
         int releasedLots = 0;
         for (LeaveDeferredEntitlement lot : lots) {
-            if (lot.getExpiresAt() != null && !lot.getExpiresAt().isAfter(now)) {
-                expireLot(lot, now, "Strict deferred-entitlement expiry boundary");
-                continue;
+            if (runId != null) {
+                ledger.requireSchedulerLease(companyId, runId);
             }
             LeavePolicyVersion policy = policies.findById(lot.getPolicyVersionId())
                     .filter(value -> value.getCompanyId().equals(companyId)
@@ -123,12 +143,12 @@ public class LeaveDeferredEntitlementService {
             UUID creationId = lot.getCreationOperationId();
             String releasedBefore = lot.getReleasedAmount().setScale(2).toPlainString();
             String key = "deferred-release:" + creationId + ":" + releasedBefore;
-            var entry = ledger.postAuthorizedAdjustment(
-                    companyId, employeeId, leaveType, LeaveBalanceOperationType.POLICY_ADJUSTMENT,
-                    applied, actorId == null ? UUID.randomUUID() : actorId,
+            var entry = ledger.postDeferredEntitlementRelease(
+                    companyId, employeeId, leaveType, applied, actorId,
                     "Release approved deferred entitlement lot " + lot.getId(),
                     key, lot.getPolicyVersionId(), lot.getPolicyYearStart(),
-                    lot.getAccrualPeriodStart(), lot.getAccrualPeriodEnd());
+                    lot.getAccrualPeriodStart(), lot.getAccrualPeriodEnd(),
+                    lot.getExpiresAt(), lot.getId());
             if (entry == null) {
                 continue;
             }
@@ -148,14 +168,39 @@ public class LeaveDeferredEntitlementService {
     @Transactional
     public int expireEligible(UUID companyId, UUID employeeId, LeaveType leaveType,
                               UUID runId, LocalDate asOfDate, UUID actorId) {
-        if (runId != null) {
-            requireSchedulerLease(companyId, runId);
+        return expireEligible(companyId, employeeId, leaveType, runId, asOfDate, actorId,
+                MAX_LOTS_PER_LIFECYCLE_CALL);
+    }
+
+    @Transactional
+    public int expireEligible(UUID companyId, UUID employeeId, LeaveType leaveType,
+                              UUID runId, LocalDate asOfDate, UUID actorId, int limit) {
+        if (leaveType == LeaveType.UNPAID || limit < 1) {
+            return 0;
         }
-        Instant asOf = asOfDate.atStartOfDay(java.time.ZoneOffset.UTC).toInstant();
-        List<LeaveDeferredEntitlement> lots = deferred.findReleaseOrderForUpdate(
-                companyId, employeeId, leaveType, asOf);
+        if (runId != null) {
+            ledger.requireSchedulerLease(companyId, runId);
+        }
+        Employee employee = employees.findForUpdateByIdAndCompanyId(employeeId, companyId).orElse(null);
+        if (employee == null) {
+            return 0;
+        }
+        if (runId != null) {
+            ledger.requireSchedulerLease(companyId, runId);
+        }
+        ZoneId zone = timeZones.zoneFor(companyId);
+        Instant asOf = asOfDate.atStartOfDay(zone).toInstant();
+        List<LeaveDeferredEntitlement> lots = deferred.findExpiredOrderForUpdate(
+                companyId, employeeId, leaveType, asOf, PageRequest.of(0,
+                        Math.min(limit, MAX_LOTS_PER_LIFECYCLE_CALL)));
+        if (runId != null) {
+            ledger.requireSchedulerLease(companyId, runId);
+        }
         int expired = 0;
         for (LeaveDeferredEntitlement lot : lots) {
+            if (runId != null) {
+                ledger.requireSchedulerLease(companyId, runId);
+            }
             if (lot.getExpiresAt() != null && !lot.getExpiresAt().isAfter(asOf)) {
                 BigDecimal amount = lot.expire(asOf);
                 if (amount.signum() > 0) {
@@ -171,28 +216,68 @@ public class LeaveDeferredEntitlementService {
         return expired;
     }
 
-    private void expireLot(LeaveDeferredEntitlement lot, Instant asOf, String reason) {
-        BigDecimal amount = lot.expire(asOf);
-        if (amount.signum() <= 0) {
-            return;
+    @Transactional(readOnly = true)
+    public List<LifecyclePreview> previewLifecycle(UUID companyId, UUID employeeId, LeaveType leaveType,
+                                                   LocalDate asOfDate, int limit) {
+        if (leaveType == LeaveType.UNPAID || limit < 1) {
+            return List.of();
         }
-        deferred.saveAndFlush(lot);
-        recordEvent(lot, "EXPIRED", amount, asOf, null, reason);
-        recordOperation(lot, "EXPIRY",
-                "deferred-expiry:" + lot.getCreationOperationId(), null, asOf);
-    }
+        Employee employee = employees.findByIdAndCompanyId(employeeId, companyId).orElse(null);
+        var company = companies.findById(companyId).orElse(null);
+        if (employee == null || employee.getStatus() != EmployeeStatus.ACTIVE
+                || company == null || company.getStatus() != CompanyStatus.ACTIVE) {
+            return List.of();
+        }
+        LeaveAccrualEligibilityStatus enrollment = eligibility
+                .findByCompanyIdAndEmployeeIdAndLeaveType(companyId, employeeId, leaveType)
+                .map(value -> value.getStatus())
+                .orElse(LeaveAccrualEligibilityStatus.PENDING);
+        if (enrollment != LeaveAccrualEligibilityStatus.RECONCILED
+                && enrollment != LeaveAccrualEligibilityStatus.VERIFIED_NEW_HIRE) {
+            return List.of();
+        }
 
-    private void requireSchedulerLease(UUID companyId, UUID runId) {
-        Boolean owned = jdbc.queryForObject("""
-                select exists (
-                    select 1 from leave_accrual_tenant_claims
-                    where company_id = ? and lease_run_id = ? and lease_expires_at >= ?
-                )
-                """, Boolean.class, companyId, runId, Timestamp.from(clock.instant()));
-        if (!Boolean.TRUE.equals(owned)) {
-            throw new com.workmark.common.exception.ApiException(
-                    HttpStatus.CONFLICT, "Stale scheduler lease cannot perform entitlement lifecycle work");
+        Instant now = clock.instant();
+        ZoneId zone = timeZones.zoneFor(companyId);
+        Instant expiryBoundary = asOfDate.atStartOfDay(zone).toInstant();
+        BigDecimal balance = entries.balance(companyId, employeeId, leaveType.name(), now);
+        BigDecimal available = balance == null ? BigDecimal.ZERO : balance;
+        List<LifecyclePreview> previews = new java.util.ArrayList<>();
+        for (LeaveDeferredEntitlement lot : deferred.findLifecycleCandidates(
+                companyId, employeeId, leaveType, now,
+                PageRequest.of(0, Math.min(limit, MAX_LOTS_PER_LIFECYCLE_CALL)))) {
+            if (previews.size() >= limit) {
+                break;
+            }
+            if (lot.getExpiresAt() != null && !lot.getExpiresAt().isAfter(expiryBoundary)) {
+                previews.add(new LifecyclePreview(lot, true, lot.getRemainingAmount(),
+                        lot.getExpiresAt().atZone(zone).toLocalDate()));
+                continue;
+            }
+            if (lot.getExpiresAt() != null && !lot.getExpiresAt().isAfter(now)) {
+                continue;
+            }
+            LeavePolicyVersion policy = policies.findById(lot.getPolicyVersionId())
+                    .filter(value -> value.getCompanyId().equals(companyId)
+                            && value.isActive()
+                            && value.isEligibilityFinalized()
+                            && value.isAutomaticAllocationEnabled()
+                            && value.getExcessEntitlementTreatment() == LeaveExcessEntitlementTreatment.DEFERRED
+                            && value.getMaximumBalanceDays() != null)
+                    .orElse(null);
+            if (policy == null) {
+                continue;
+            }
+            BigDecimal capacity = policy.getMaximumBalanceDays().subtract(available)
+                    .max(BigDecimal.ZERO).setScale(2, RoundingMode.DOWN);
+            BigDecimal amount = capacity.min(lot.getRemainingAmount())
+                    .setScale(2, RoundingMode.DOWN);
+            if (amount.signum() > 0) {
+                previews.add(new LifecyclePreview(lot, false, amount, asOfDate));
+                available = available.add(amount);
+            }
         }
+        return List.copyOf(previews);
     }
 
     private void recordEvent(LeaveDeferredEntitlement lot, String eventType, BigDecimal amount,
@@ -210,6 +295,9 @@ public class LeaveDeferredEntitlementService {
                 lot.getAccrualPeriodStart(), lot.getAccrualPeriodEnd(), reason,
                 Timestamp.from(clock.instant()), Timestamp.from(clock.instant()));
     }
+
+    public record LifecyclePreview(LeaveDeferredEntitlement lot, boolean expiry,
+                                   BigDecimal amount, LocalDate effectiveDate) {}
 
     private void recordOperation(LeaveDeferredEntitlement lot, String operationType,
                                  String idempotencyKey, UUID ledgerOperationId, Instant effectiveAt) {

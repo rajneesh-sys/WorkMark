@@ -49,7 +49,12 @@ public class Phase33ReplicaWorker implements ApplicationRunner {
 
         UUID runId = UUID.fromString(required("workmark.acceptance.worker.run-id"));
         switch (action) {
-            case "CLAIM" -> claim(runId);
+            case "CLAIM" -> {
+                if (environment.getProperty("workmark.acceptance.worker.release-file") != null) {
+                    awaitReleaseFile();
+                }
+                claim(runId);
+            }
             case "HOLD_CLAIM" -> transactions.execute(status -> {
                 claim(runId);
                 awaitReleaseFile();

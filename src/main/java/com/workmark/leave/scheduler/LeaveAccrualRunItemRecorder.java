@@ -45,6 +45,12 @@ public class LeaveAccrualRunItemRecorder {
         return Boolean.TRUE.equals(recorded);
     }
 
+    public boolean wasPosted(java.util.UUID ledgerOperationId) {
+        return ledgerOperationId != null
+                && items.existsByLedgerOperationIdAndOutcome(
+                        ledgerOperationId, LeaveAccrualItemOutcome.POSTED);
+    }
+
     private boolean hasEquivalentToday(LeaveAccrualRunItem item) {
         Instant since = clock.instant().atZone(ZoneOffset.UTC).toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant();
         List<LeaveAccrualRunItem> recent = items.findAllByCompanyIdAndEmployeeIdAndLeaveTypeAndCreatedAtGreaterThanEqual(

@@ -31,7 +31,7 @@ public class LeaveAccrualSchedulerProperties {
     void validate() {
         if (mode == null || tenantBatchSize < 1 || employeeBatchSize < 1 || maxEmployeesPerTenantPerRun < 1
                 || maxPostingsPerEmployeePerRun < 1 || maxLookbackDays < 1 || maxConsecutiveTenantFailures < 1
-                || retentionPurgeBatchSize < 1
+                || retentionPurgeBatchSize < 1 || retentionPurgeBatchSize > 10_000
                 || !positive(leaseDuration) || !positive(baseRetryDelay) || !positive(maxRetryDelay)
                 || !positive(itemRetention) || maxRetryDelay.compareTo(baseRetryDelay) < 0
                 || nodeId == null || nodeId.isBlank() || nodeId.length() > 100) {

@@ -453,7 +453,8 @@ class LeaveAccrualApplicationWorkloadAcceptanceTest {
         assertEquals(0, result.ledgerEntryDelta());
         assertEquals(0, countForCompanies("""
                 select count(*) from leave_accrual_tenant_claims
-                where company_id in (%s) and (cursor_employee_id is not null or cursor_mode = 'EXECUTE')
+                where company_id in (%s)
+                  and (dry_run_cursor_employee_id is not null or execute_cursor_employee_id is not null)
                 """, workload.companyIds()));
         assertEquals(0, countForCompanies("""
                 select count(*) from leave_accrual_run_items

@@ -7,13 +7,18 @@ CREATE TABLE leave_accrual_tenant_controls (
     processing_mode VARCHAR(16) NOT NULL
         CHECK (processing_mode IN ('DISABLED', 'DRY_RUN', 'EXECUTE')),
     reason VARCHAR(1000) NOT NULL CHECK (length(trim(reason)) > 0),
-    authorized_by UUID NOT NULL,
+    authorized_by UUID,
+    platform_authorized_by UUID,
     effective_at TIMESTAMPTZ NOT NULL,
     row_version BIGINT NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL,
     CONSTRAINT fk_leave_accrual_tenant_control_actor_tenant
-        FOREIGN KEY (authorized_by, company_id) REFERENCES user_accounts(id, company_id)
+        FOREIGN KEY (authorized_by, company_id) REFERENCES user_accounts(id, company_id),
+    CONSTRAINT fk_leave_accrual_tenant_control_platform_actor
+        FOREIGN KEY (platform_authorized_by) REFERENCES user_accounts(id),
+    CONSTRAINT ck_leave_accrual_tenant_control_actor
+        CHECK ((authorized_by IS NOT NULL) <> (platform_authorized_by IS NOT NULL))
 );
 
 CREATE TABLE leave_accrual_tenant_control_events (
@@ -24,12 +29,17 @@ CREATE TABLE leave_accrual_tenant_control_events (
     new_mode VARCHAR(16) NOT NULL
         CHECK (new_mode IN ('DISABLED', 'DRY_RUN', 'EXECUTE')),
     actor_id UUID,
+    platform_actor_id UUID,
     reason VARCHAR(1000) NOT NULL CHECK (length(trim(reason)) > 0),
     effective_at TIMESTAMPTZ NOT NULL,
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL,
     CONSTRAINT fk_leave_accrual_tenant_control_event_actor_tenant
-        FOREIGN KEY (actor_id, company_id) REFERENCES user_accounts(id, company_id)
+        FOREIGN KEY (actor_id, company_id) REFERENCES user_accounts(id, company_id),
+    CONSTRAINT fk_leave_accrual_tenant_control_event_platform_actor
+        FOREIGN KEY (platform_actor_id) REFERENCES user_accounts(id),
+    CONSTRAINT ck_leave_accrual_tenant_control_event_actor
+        CHECK (actor_id IS NULL OR platform_actor_id IS NULL)
 );
 
 CREATE INDEX idx_leave_accrual_tenant_control_events_company
@@ -77,8 +87,8 @@ CREATE TABLE leave_accrual_tenant_claims (
     company_id UUID PRIMARY KEY REFERENCES companies(id),
     lease_run_id UUID REFERENCES leave_accrual_scheduler_runs(id),
     lease_expires_at TIMESTAMPTZ,
-    cursor_mode VARCHAR(16) CHECK (cursor_mode IS NULL OR cursor_mode IN ('DRY_RUN', 'EXECUTE')),
-    cursor_employee_id UUID,
+    dry_run_cursor_employee_id UUID,
+    execute_cursor_employee_id UUID,
     last_run_started_at TIMESTAMPTZ,
     last_pass_completed_at TIMESTAMPTZ,
     next_eligible_at TIMESTAMPTZ,
@@ -89,13 +99,13 @@ CREATE TABLE leave_accrual_tenant_claims (
     row_version BIGINT NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL,
-    CONSTRAINT fk_leave_accrual_claim_cursor_employee_tenant
-        FOREIGN KEY (cursor_employee_id, company_id) REFERENCES employees(id, company_id),
+    CONSTRAINT fk_leave_accrual_claim_dry_run_cursor_tenant
+        FOREIGN KEY (dry_run_cursor_employee_id, company_id) REFERENCES employees(id, company_id),
+    CONSTRAINT fk_leave_accrual_claim_execute_cursor_tenant
+        FOREIGN KEY (execute_cursor_employee_id, company_id) REFERENCES employees(id, company_id),
     CONSTRAINT ck_leave_accrual_claim_lease
         CHECK ((lease_run_id IS NULL AND lease_expires_at IS NULL)
-            OR (lease_run_id IS NOT NULL AND lease_expires_at IS NOT NULL)),
-    CONSTRAINT ck_leave_accrual_claim_cursor
-        CHECK (cursor_employee_id IS NULL OR cursor_mode IS NOT NULL)
+            OR (lease_run_id IS NOT NULL AND lease_expires_at IS NOT NULL))
 );
 
 CREATE INDEX idx_leave_accrual_tenant_claims_schedule
@@ -156,6 +166,10 @@ CREATE UNIQUE INDEX uq_leave_accrual_run_item_posted_operation
 
 CREATE FUNCTION prevent_leave_accrual_run_item_update() RETURNS trigger AS $$
 BEGIN
+    IF TG_OP = 'DELETE'
+       AND current_setting('workmark.run_item_retention_purge', true) = 'on' THEN
+        RETURN OLD;
+    END IF;
     RAISE EXCEPTION 'leave accrual run items are append-only';
 END;
 $$ LANGUAGE plpgsql;
@@ -186,6 +200,31 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER trg_leave_accrual_run_items_operation_validate
     BEFORE INSERT ON leave_accrual_run_items
     FOR EACH ROW EXECUTE FUNCTION validate_leave_accrual_run_item_operation();
+
+CREATE FUNCTION purge_expired_leave_accrual_run_items(p_cutoff TIMESTAMPTZ, p_batch INTEGER)
+RETURNS INTEGER AS $$
+DECLARE
+    purged INTEGER;
+BEGIN
+    IF p_cutoff IS NULL OR p_batch IS NULL OR p_batch < 1 OR p_batch > 10000 THEN
+        RAISE EXCEPTION 'invalid leave accrual run-item retention parameters';
+    END IF;
+    PERFORM set_config('workmark.run_item_retention_purge', 'on', true);
+    WITH candidates AS (
+        SELECT id
+        FROM leave_accrual_run_items
+        WHERE created_at < p_cutoff
+        ORDER BY created_at, id
+        LIMIT p_batch
+    )
+    DELETE FROM leave_accrual_run_items item
+    USING candidates
+    WHERE item.id = candidates.id;
+    GET DIAGNOSTICS purged = ROW_COUNT;
+    PERFORM set_config('workmark.run_item_retention_purge', 'off', true);
+    RETURN purged;
+END;
+$$ LANGUAGE plpgsql;
 
 COMMENT ON TABLE leave_accrual_tenant_controls IS
     'Fail-closed per-tenant scheduler mode; a missing row means DISABLED. EXECUTE additionally requires the V25 rollout gate.';

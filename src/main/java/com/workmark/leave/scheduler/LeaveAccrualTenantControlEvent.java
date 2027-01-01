@@ -31,6 +31,9 @@ public class LeaveAccrualTenantControlEvent extends AuditedEntity {
     @Column(name = "actor_id", updatable = false)
     private UUID actorId;
 
+    @Column(name = "platform_actor_id", updatable = false)
+    private UUID platformActorId;
+
     @Column(nullable = false, length = 1000, updatable = false)
     private String reason;
 
@@ -47,6 +50,7 @@ public class LeaveAccrualTenantControlEvent extends AuditedEntity {
         this.previousMode = previousMode;
         this.newMode = newMode;
         this.actorId = actorId;
+        this.platformActorId = null;
         this.reason = reason;
         this.effectiveAt = effectiveAt;
     }
@@ -56,6 +60,7 @@ public class LeaveAccrualTenantControlEvent extends AuditedEntity {
     public LeaveAccrualProcessingMode getPreviousMode() { return previousMode; }
     public LeaveAccrualProcessingMode getNewMode() { return newMode; }
     public UUID getActorId() { return actorId; }
+    public UUID getPlatformActorId() { return platformActorId; }
     public String getReason() { return reason; }
     public Instant getEffectiveAt() { return effectiveAt; }
 }

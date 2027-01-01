@@ -78,6 +78,24 @@ class LeaveAccrualDuePeriodDiscoveryTest {
     }
 
     @Test
+    void discoversMissedPeriodsUnderHistoricalPolicyVersion() {
+        LeavePolicyVersion historical = policy(LeaveAccrualFrequency.MONTHLY, LeaveCreditMethod.PERIODIC,
+                LocalDate.of(2024, 1, 1), LocalDate.of(2024, 6, 30));
+        LeavePolicyVersion replacement = policy(LeaveAccrualFrequency.MONTHLY, LeaveCreditMethod.PERIODIC,
+                LocalDate.of(2024, 7, 1), null);
+
+        var result = discovery.discover(List.of(historical, replacement),
+                List.of(new EmploymentInterval(LocalDate.of(2024, 1, 1), null)),
+                LocalDate.of(2024, 7, 31), LocalDate.of(2024, 1, 1), Set.of());
+
+        assertFalse(result.flagged());
+        assertTrue(result.events().stream().anyMatch(event -> event.versionId().equals(historical.getId())
+                && event.period().end().equals(LocalDate.of(2024, 6, 30))));
+        assertTrue(result.events().stream().anyMatch(event -> event.versionId().equals(replacement.getId())
+                && event.period().end().equals(LocalDate.of(2024, 7, 31))));
+    }
+
+    @Test
     void leapYearPolicyYearHas366ActualDays() {
         LeavePolicyVersion policy = policy(LeaveAccrualFrequency.ANNUAL, LeaveCreditMethod.UPFRONT,
                 LocalDate.of(2024, 1, 1));
@@ -89,10 +107,15 @@ class LeaveAccrualDuePeriodDiscoveryTest {
 
     private LeavePolicyVersion policy(LeaveAccrualFrequency frequency, LeaveCreditMethod method,
                                       LocalDate effectiveFrom) {
+        return policy(frequency, method, effectiveFrom, null);
+    }
+
+    private LeavePolicyVersion policy(LeaveAccrualFrequency frequency, LeaveCreditMethod method,
+                                      LocalDate effectiveFrom, LocalDate effectiveTo) {
         UUID actor = UUID.randomUUID();
         LeavePolicyVersion policy = new LeavePolicyVersion(UUID.randomUUID(), UUID.randomUUID(),
                 LeaveType.CASUAL, 1, BigDecimal.valueOf(24), frequency, method, true,
-                LeavePolicyYearType.CALENDAR, 1, 1, effectiveFrom, null,
+                LeavePolicyYearType.CALENDAR, 1, 1, effectiveFrom, effectiveTo,
                 LeaveJoiningDateRule.PRORATE, null, null, LeavePolicyRoundingMode.HALF_UP, 2,
                 null, BigDecimal.ZERO, 0, false, false, false,
                 LeaveEligibilityScope.ALL_EMPLOYEES,

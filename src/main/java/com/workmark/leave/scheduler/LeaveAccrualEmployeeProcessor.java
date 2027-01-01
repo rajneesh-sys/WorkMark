@@ -7,7 +7,7 @@ import com.workmark.leave.entity.LeaveAccrualEligibilityStatus;
 import com.workmark.leave.entity.LeaveBalanceEntry;
 import com.workmark.leave.entity.LeaveBalanceOperation;
 import com.workmark.leave.entity.LeaveBalanceOperationType;
-import com.workmark.leave.entity.LeaveExcessEntitlementTreatment;
+import com.workmark.leave.entity.LeaveDeferredEntitlement;
 import com.workmark.leave.entity.LeavePolicyVersion;
 import com.workmark.leave.entity.LeaveType;
 import com.workmark.leave.repository.LeaveAccrualEligibilityRepository;
@@ -21,23 +21,24 @@ import com.workmark.leave.service.LeaveEntitlementCalculator;
 import com.workmark.leave.service.LeavePolicyCalendar;
 import com.workmark.leave.service.LeavePolicyCalendar.AccrualPeriod;
 import com.workmark.leave.service.LeavePolicyCalendar.PolicyYear;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
-import java.util.ArrayList;
-import java.util.Comparator;
+import java.time.ZoneId;
+import java.util.EnumMap;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
-import java.util.Objects;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class LeaveAccrualEmployeeProcessor {
-    private static final Logger log = LoggerFactory.getLogger(LeaveAccrualEmployeeProcessor.class);
     private static final List<LeaveBalanceOperationType> ENTITLEMENT_OPERATIONS =
             List.of(LeaveBalanceOperationType.INITIAL_ALLOCATION, LeaveBalanceOperationType.PERIODIC_ACCRUAL);
 
@@ -47,7 +48,7 @@ public class LeaveAccrualEmployeeProcessor {
     private final LeaveBalanceEntryRepository entries;
     private final LeaveEntitlementCalculator calculator;
     private final LeaveAccrualLedgerService ledger;
-    private final LeaveAccrualRunItemRepository runItems;
+    private final LeaveAccrualRunItemRecorder itemRecorder;
     private final LeaveAccrualDuePeriodDiscovery discovery;
     private final LeaveAccrualSchedulerProperties properties;
     private final LeaveDeferredEntitlementService deferred;
@@ -58,7 +59,7 @@ public class LeaveAccrualEmployeeProcessor {
                                           LeaveBalanceEntryRepository entries,
                                           LeaveEntitlementCalculator calculator,
                                           LeaveAccrualLedgerService ledger,
-                                          LeaveAccrualRunItemRepository runItems,
+                                          LeaveAccrualRunItemRecorder itemRecorder,
                                           LeaveAccrualDuePeriodDiscovery discovery,
                                           LeaveAccrualSchedulerProperties properties,
                                           LeaveDeferredEntitlementService deferred) {
@@ -68,7 +69,7 @@ public class LeaveAccrualEmployeeProcessor {
         this.entries = entries;
         this.calculator = calculator;
         this.ledger = ledger;
-        this.runItems = runItems;
+        this.itemRecorder = itemRecorder;
         this.discovery = discovery;
         this.properties = properties;
         this.deferred = deferred;
@@ -102,6 +103,8 @@ public class LeaveAccrualEmployeeProcessor {
         }
 
         boolean hasSupportedPolicy = false;
+        Set<LeaveType> lifecycleProcessed = EnumSet.noneOf(LeaveType.class);
+        RunBudget budget = new RunBudget(properties.getMaxPostingsPerEmployeePerRun());
         for (LeaveType leaveType : paidTypes()) {
             LeaveAccrualEligibilityStatus enrolled = eligibility
                     .findByCompanyIdAndEmployeeIdAndLeaveType(context.companyId(), employee.getId(), leaveType)
@@ -143,7 +146,8 @@ public class LeaveAccrualEmployeeProcessor {
                     continue;
                 }
                 if (!scope.version().isActive() || !scope.version().isEligibilityFinalized()
-                        || !scope.version().isAutomaticAllocationEnabled()) {
+                        || (context.mode() == LeaveAccrualProcessingMode.EXECUTE
+                            && !scope.version().isAutomaticAllocationEnabled())) {
                     record(context, employee, leaveType, scope.version().getId(), null, null, null,
                             LeaveAccrualItemEventType.EMPLOYEE, LeaveAccrualItemOutcome.SKIPPED,
                             LeaveAccrualReasonCode.ALLOCATION_NOT_ENABLED, null,
@@ -151,8 +155,10 @@ public class LeaveAccrualEmployeeProcessor {
                     continue;
                 }
                 hasSupportedPolicy = true;
-                processLifecycle(context, employee, scope.version());
-                processPolicy(context, employee, employment, scope.version());
+                if (lifecycleProcessed.add(leaveType)) {
+                    processLifecycle(context, employee, scope.version(), budget);
+                }
+                processPolicy(context, employee, employment, scope.version(), budget);
             }
         }
         if (hasSupportedPolicy) {
@@ -161,7 +167,7 @@ public class LeaveAccrualEmployeeProcessor {
     }
 
     private void processLifecycle(LeaveAccrualTenantContext context, Employee employee,
-                                  LeavePolicyVersion policy) {
+                                  LeavePolicyVersion policy, RunBudget budget) {
         if (policy.getLeaveType() == LeaveType.UNPAID) {
             return;
         }
@@ -177,22 +183,70 @@ public class LeaveAccrualEmployeeProcessor {
         }
 
         if (context.mode() == LeaveAccrualProcessingMode.DRY_RUN) {
-            record(context, employee, policy.getLeaveType(), policy.getId(), null, null, null,
-                    LeaveAccrualItemEventType.EXPIRY, LeaveAccrualItemOutcome.PROPOSED,
-                    LeaveAccrualReasonCode.CARRY_FORWARD_EXPIRY_DUE,
-                    "Dry-run expiry proposal only; no ledger mutation", BigDecimal.ZERO,
-                    null, null, null);
-            record(context, employee, policy.getLeaveType(), policy.getId(), null, null, null,
-                    LeaveAccrualItemEventType.PERIODIC_ACCRUAL,
-                    LeaveAccrualItemOutcome.PROPOSED,
-                    LeaveAccrualReasonCode.CREDIT_DUE,
-                    "Deferred-entitlement release proposed only; no ledger mutation",
-                    BigDecimal.ZERO, null, null, null);
-            record(context, employee, policy.getLeaveType(), policy.getId(), null, null, null,
-                    LeaveAccrualItemEventType.CARRY_FORWARD, LeaveAccrualItemOutcome.PROPOSED,
-                    LeaveAccrualReasonCode.YEAR_END_CARRY_FORWARD_DUE,
-                    "Dry-run policy-year carry-forward proposal only; no ledger mutation",
-                    BigDecimal.ZERO, null, null, null);
+            ZoneId zone = context.zone();
+            for (LeaveDeferredEntitlementService.LifecyclePreview preview : deferred.previewLifecycle(
+                    context.companyId(), employee.getId(), policy.getLeaveType(),
+                    context.today(), budget.remaining())) {
+                if (!budget.consume()) {
+                    return;
+                }
+                LeaveDeferredEntitlement lot = preview.lot();
+                record(context, employee, policy.getLeaveType(), lot.getPolicyVersionId(),
+                        lot.getPolicyYearStart(), lot.getAccrualPeriodStart(), lot.getAccrualPeriodEnd(),
+                        preview.effectiveDate(),
+                        preview.expiry() ? LeaveAccrualItemEventType.EXPIRY
+                                : LeaveAccrualItemEventType.PERIODIC_ACCRUAL,
+                        LeaveAccrualItemOutcome.PROPOSED,
+                        preview.expiry() ? LeaveAccrualReasonCode.CARRY_FORWARD_EXPIRY_DUE
+                                : LeaveAccrualReasonCode.CREDIT_DUE,
+                        "Dry-run deferred entitlement lifecycle proposal",
+                        preview.amount(), null, null, null);
+            }
+            for (LeaveBalanceEntry expired : ledger.previewExpiredEntitlements(
+                    context.companyId(), employee.getId(), policy.getLeaveType(), context.today())) {
+                if (!budget.consume()) {
+                    return;
+                }
+                record(context, employee, policy.getLeaveType(), expired.getPolicyVersionId(),
+                        expired.getPolicyYearStart(), expired.getAccrualPeriodStart(),
+                        expired.getAccrualPeriodEnd(), expired.getExpiresAt().atZone(zone).toLocalDate(),
+                        LeaveAccrualItemEventType.EXPIRY, LeaveAccrualItemOutcome.PROPOSED,
+                        LeaveAccrualReasonCode.CARRY_FORWARD_EXPIRY_DUE,
+                        "Dry-run expiry proposal for an expired entitlement lot",
+                        ledger.remainingEntitlement(expired), null, null, null);
+            }
+            for (LeaveBalanceEntryRepository.UnretiredPolicyYear unretired
+                    : entries.findUnretiredAccrualLotYears(
+                            context.companyId(), employee.getId(), policy.getLeaveType().name())) {
+                LeavePolicyVersion sourcePolicy = context.allVersionsById().get(unretired.getPolicyVersionId());
+                if (sourcePolicy == null) {
+                    continue;
+                }
+                PolicyYear year = LeavePolicyCalendar.yearContaining(
+                        sourcePolicy, unretired.getPolicyYearStart());
+                if (!year.start().equals(unretired.getPolicyYearStart())
+                        || !year.end().isBefore(context.today())) {
+                    continue;
+                }
+                for (LeaveAccrualLedgerService.CarryForwardPreview preview
+                        : ledger.previewCarryForward(context.companyId(), employee.getId(),
+                                policy.getLeaveType(), year)) {
+                    if (!budget.consume()) {
+                        return;
+                    }
+                    LeaveBalanceEntry source = preview.source();
+                    record(context, employee, policy.getLeaveType(), source.getPolicyVersionId(),
+                            source.getPolicyYearStart(), source.getAccrualPeriodStart(),
+                            source.getAccrualPeriodEnd(), preview.effectiveDate(),
+                            preview.expiry() ? LeaveAccrualItemEventType.EXPIRY
+                                    : LeaveAccrualItemEventType.CARRY_FORWARD,
+                            LeaveAccrualItemOutcome.PROPOSED,
+                            preview.expiry() ? LeaveAccrualReasonCode.CARRY_FORWARD_EXPIRY_DUE
+                                    : LeaveAccrualReasonCode.YEAR_END_CARRY_FORWARD_DUE,
+                            "Dry-run policy-year entitlement lifecycle proposal",
+                            preview.amount(), null, null, null);
+                }
+            }
             return;
         }
 
@@ -212,9 +266,9 @@ public class LeaveAccrualEmployeeProcessor {
         ledger.requireSchedulerLease(context.companyId(), context.runId());
         List<LeaveBalanceEntry> expiryEntries = ledger.expireDueCarryForwardBeforeMutation(
                 context.companyId(), employee.getId(), policy.getLeaveType(), context.today(),
-                context.authorizedActor());
+                context.authorizedActor(), context.runId());
         for (LeaveBalanceEntry expiry : expiryEntries) {
-            record(context, employee, policy.getLeaveType(), policy.getId(),
+            record(context, employee, policy.getLeaveType(), expiry.getPolicyVersionId(),
                     expiry.getPolicyYearStart(), expiry.getAccrualPeriodStart(),
                     expiry.getAccrualPeriodEnd(), expiry.getEffectiveAt().atZone(context.zone()).toLocalDate(),
                     LeaveAccrualItemEventType.EXPIRY, LeaveAccrualItemOutcome.POSTED,
@@ -222,50 +276,58 @@ public class LeaveAccrualEmployeeProcessor {
                     "Due carry-forward entitlement expired",
                     expiry.getDeltaDays().abs(), expiry.getDeltaDays(),
                     null, expiry.getOperationId());
+            context.counters().postedOperation();
         }
 
-        PolicyYear policyYearBeforeToday = LeavePolicyCalendar.yearContaining(policy,
-                context.today().minusDays(1));
-        if (policyYearBeforeToday.end().isBefore(context.lookbackFloor())) {
-            return;
-        }
-        LocalDate firstDueDate = policyYearBeforeToday.end().plusDays(1);
-        if (firstDueDate.isAfter(context.today())) {
-            return;
-        }
-        try {
+        Set<LocalDate> processedYears = new HashSet<>();
+        for (LeaveBalanceEntryRepository.UnretiredPolicyYear unretired
+                : entries.findUnretiredAccrualLotYears(
+                        context.companyId(), employee.getId(), policy.getLeaveType().name())) {
+            LeavePolicyVersion sourcePolicy = context.allVersionsById().get(unretired.getPolicyVersionId());
+            if (sourcePolicy == null) {
+                continue;
+            }
+            PolicyYear year = LeavePolicyCalendar.yearContaining(sourcePolicy, unretired.getPolicyYearStart());
+            if (!year.start().equals(unretired.getPolicyYearStart())
+                    || !year.end().isBefore(context.today())
+                    || !processedYears.add(year.start())) {
+                continue;
+            }
             ledger.requireSchedulerLease(context.companyId(), context.runId());
-            List<com.workmark.leave.entity.LeaveBalanceEntry> carryEntries =
-                    ledger.carryForward(context.companyId(), employee.getId(), policy.getLeaveType(),
-                            policyYearBeforeToday, context.authorizedActor(),
-                            "Policy-year carry-forward and unused-entitlement expiry");
-            for (com.workmark.leave.entity.LeaveBalanceEntry carry : carryEntries) {
+            List<LeaveBalanceEntry> carryEntries = ledger.carryForward(
+                    context.companyId(), employee.getId(), policy.getLeaveType(), year,
+                    context.authorizedActor(), "Policy-year carry-forward and unused-entitlement expiry",
+                    context.runId());
+            for (LeaveBalanceEntry carry : carryEntries) {
+                boolean previouslyPosted = itemRecorder.wasPosted(carry.getOperationId());
                 LeaveAccrualItemEventType eventType =
                         carry.getTransactionType() == com.workmark.leave.entity.LeaveTransactionType.CARRY_FORWARD
                                 ? LeaveAccrualItemEventType.CARRY_FORWARD
                                 : LeaveAccrualItemEventType.EXPIRY;
-                record(context, employee, policy.getLeaveType(), policy.getId(),
+                LeaveAccrualItemOutcome outcome = previouslyPosted
+                        ? LeaveAccrualItemOutcome.DUPLICATE_PREVENTED : LeaveAccrualItemOutcome.POSTED;
+                record(context, employee, policy.getLeaveType(), carry.getPolicyVersionId(),
                         carry.getPolicyYearStart(), carry.getAccrualPeriodStart(),
-                        carry.getAccrualPeriodEnd(),
-                        carry.getEffectiveAt().atZone(context.zone()).toLocalDate(),
-                        eventType, LeaveAccrualItemOutcome.POSTED,
+                        carry.getAccrualPeriodEnd(), carry.getEffectiveAt().atZone(context.zone()).toLocalDate(),
+                        eventType, outcome,
                         eventType == LeaveAccrualItemEventType.CARRY_FORWARD
                                 ? LeaveAccrualReasonCode.YEAR_END_CARRY_FORWARD_DUE
                                 : LeaveAccrualReasonCode.CARRY_FORWARD_EXPIRY_DUE,
                         "Policy-year entitlement lifecycle operation",
-                        carry.getDeltaDays().abs(), carry.getDeltaDays(), null,
-                        carry.getOperationId());
+                        carry.getDeltaDays().abs(),
+                        outcome == LeaveAccrualItemOutcome.POSTED ? carry.getDeltaDays() : null,
+                        null, carry.getOperationId());
+                if (outcome == LeaveAccrualItemOutcome.POSTED) {
+                    context.counters().postedOperation();
+                } else {
+                    context.counters().duplicatePrevented();
+                }
             }
-        } catch (RuntimeException exception) {
-            throw new LeaveAccrualProcessingException(
-                    LeaveAccrualFailureClass.ELIGIBILITY,
-                    LeaveAccrualReasonCode.POLICY_YEAR_CHANGE_REQUIRES_RECONCILIATION,
-                    "Carry-forward lifecycle is blocked: " + exception.getClass().getSimpleName());
         }
     }
 
     private void processPolicy(LeaveAccrualTenantContext context, Employee employee,
-                               EmploymentSnapshot employment, LeavePolicyVersion policy) {
+                               EmploymentSnapshot employment, LeavePolicyVersion policy, RunBudget budget) {
         Set<String> existingKeys = Set.copyOf(operations.findIdempotencyKeys(
                 context.companyId(), employee.getId(), policy.getLeaveType(),
                 ENTITLEMENT_OPERATIONS));
@@ -278,16 +340,18 @@ public class LeaveAccrualEmployeeProcessor {
                 policyVersions, employment.intervals(), context.today(), context.lookbackFloor(), existingKeys);
         if (discoveryResult.flagged()) {
             record(context, employee, policy.getLeaveType(), policy.getId(), null, null,
-                    context.today(), LeaveAccrualItemEventType.PERIODIC_ACCRUAL,
+                    null, context.today(), LeaveAccrualItemEventType.PERIODIC_ACCRUAL,
                     LeaveAccrualItemOutcome.FLAGGED, discoveryResult.flaggedReason(),
                     discoveryResult.flaggedDetail(), BigDecimal.ZERO, null, null, null);
             context.counters().flaggedItem();
             return;
         }
 
-        int postings = 0;
         for (LeaveAccrualDuePeriodDiscovery.DueEvent due : discoveryResult.events()) {
-            if (postings >= properties.getMaxPostingsPerEmployeePerRun()) {
+            if (!due.versionId().equals(policy.getId())) {
+                continue;
+            }
+            if (!budget.consume()) {
                 break;
             }
             context.counters().duePeriodDiscovered();
@@ -297,22 +361,37 @@ public class LeaveAccrualEmployeeProcessor {
 
             PolicyYear year = due.year();
             AccrualPeriod period = due.period();
+            LeavePolicyVersion duePolicy = due.version();
             BigDecimal earned = operations.sumEarnedEntitlement(
                     context.companyId(), employee.getId(), policy.getLeaveType(),
-                    policy.getId(), year.start(), ENTITLEMENT_OPERATIONS);
-            BigDecimal previouslyEarned = earned == null ? BigDecimal.ZERO : earned;
+                    duePolicy.getId(), year.start(), ENTITLEMENT_OPERATIONS);
+            BigDecimal previousEarnedFromLedger = earned == null ? BigDecimal.ZERO : earned;
+            AccrualYear accrualYear = new AccrualYear(duePolicy.getId(), year.start());
+            BigDecimal previouslyEarned = context.mode() == LeaveAccrualProcessingMode.DRY_RUN
+                    ? budget.simulatedEarned.computeIfAbsent(accrualYear, ignored -> previousEarnedFromLedger)
+                    : previousEarnedFromLedger;
             BigDecimal balance = entries.balance(context.companyId(), employee.getId(),
-                    policy.getLeaveType().name(), java.time.Instant.now())
-                    ;
-            BigDecimal currentBalance = balance == null ? BigDecimal.ZERO : balance;
+                    policy.getLeaveType().name(), Instant.now());
+            BigDecimal ledgerBalance = balance == null ? BigDecimal.ZERO : balance;
+            BigDecimal currentBalance = context.mode() == LeaveAccrualProcessingMode.DRY_RUN
+                    ? budget.simulatedBalances.computeIfAbsent(policy.getLeaveType(), ignored -> ledgerBalance)
+                    : ledgerBalance;
             LeaveEntitlementCalculator.Calculation calculation = calculator.calculate(
-                    policy, employment.joiningDate(), employment.intervals(), year, period,
+                    duePolicy, employment.joiningDate(), employment.intervals(), year, period,
                     context.today(), previouslyEarned, currentBalance);
+            if (context.mode() == LeaveAccrualProcessingMode.DRY_RUN
+                    && calculation.status() == LeaveEntitlementCalculator.ResultStatus.CALCULATED
+                    && calculation.periodDue()) {
+                budget.simulatedEarned.put(accrualYear,
+                        previouslyEarned.add(calculation.earnedForPeriodDays()));
+                budget.simulatedBalances.put(policy.getLeaveType(),
+                        currentBalance.add(calculation.creditDueDays()));
+            }
 
             if (calculation.status() != LeaveEntitlementCalculator.ResultStatus.CALCULATED
                     || !calculation.periodDue()
                     || calculation.earnedForPeriodDays().signum() <= 0) {
-                record(context, employee, policy.getLeaveType(), policy.getId(), year.start(),
+                record(context, employee, policy.getLeaveType(), duePolicy.getId(), year.start(),
                         period.start(), period.end(), due.effectiveDate(),
                         due.eventType(), LeaveAccrualItemOutcome.SKIPPED,
                         LeaveAccrualReasonCode.NO_CREDIT_DUE, null,
@@ -322,7 +401,7 @@ public class LeaveAccrualEmployeeProcessor {
 
             BigDecimal capped = calculation.cappedDays();
             if (context.mode() == LeaveAccrualProcessingMode.DRY_RUN) {
-                record(context, employee, policy.getLeaveType(), policy.getId(), year.start(),
+                record(context, employee, policy.getLeaveType(), duePolicy.getId(), year.start(),
                         period.start(), period.end(), due.effectiveDate(),
                         due.eventType(), LeaveAccrualItemOutcome.PROPOSED,
                         LeaveAccrualReasonCode.CREDIT_DUE, null,
@@ -331,7 +410,7 @@ public class LeaveAccrualEmployeeProcessor {
                 continue;
             }
 
-            ledger.postAutomaticAccrual(context.companyId(), employee.getId(), policy, calculation,
+            ledger.postAutomaticAccrual(context.companyId(), employee.getId(), duePolicy, calculation,
                     context.runId())
                     .ifPresentOrElse(entry -> {
                         LeaveBalanceOperation operation = operations.findByCompanyIdAndEmployeeIdAndLeaveTypeAndIdempotencyKey(
@@ -339,7 +418,7 @@ public class LeaveAccrualEmployeeProcessor {
                                 .orElse(entry.getOperationId() == null ? null
                                         : operations.findById(entry.getOperationId()).orElse(null));
                         UUID operationId = operation == null ? null : operation.getId();
-                        record(context, employee, policy.getLeaveType(), policy.getId(), year.start(),
+                        record(context, employee, policy.getLeaveType(), duePolicy.getId(), year.start(),
                                 period.start(), period.end(), due.effectiveDate(),
                                 due.eventType(), LeaveAccrualItemOutcome.POSTED,
                                 LeaveAccrualReasonCode.CREDIT_DUE, null,
@@ -347,14 +426,13 @@ public class LeaveAccrualEmployeeProcessor {
                                 operationId);
                         context.counters().postedOperation();
                     }, () -> {
-                        record(context, employee, policy.getLeaveType(), policy.getId(), year.start(),
+                        record(context, employee, policy.getLeaveType(), duePolicy.getId(), year.start(),
                                 period.start(), period.end(), due.effectiveDate(),
                                 due.eventType(), LeaveAccrualItemOutcome.DUPLICATE_PREVENTED,
                                 LeaveAccrualReasonCode.CREDIT_DUE, null,
                                 calculation.creditDueDays(), null, capped.signum() > 0 ? capped : null, null);
                         context.counters().duplicatePrevented();
                     });
-            postings++;
         }
     }
 
@@ -375,7 +453,7 @@ public class LeaveAccrualEmployeeProcessor {
                         LeaveAccrualItemEventType eventType, LeaveAccrualItemOutcome outcome,
                         LeaveAccrualReasonCode reason, String detail,
                         BigDecimal proposed, BigDecimal posted, BigDecimal capped, UUID operationId) {
-        runItems.saveAndFlush(new LeaveAccrualRunItem(
+        itemRecorder.record(new LeaveAccrualRunItem(
                 context.runId(), context.companyId(), employee.getId(), leaveType, policyVersionId,
                 policyYearStart, periodStart, periodEnd, effectiveDate, context.mode(),
                 eventType, outcome, reason, detail, proposed, posted, capped, operationId));
@@ -392,5 +470,29 @@ public class LeaveAccrualEmployeeProcessor {
 
     private static List<LeaveType> paidTypes() {
         return List.of(LeaveType.CASUAL, LeaveType.SICK, LeaveType.EARNED);
+    }
+
+    private record AccrualYear(UUID policyVersionId, LocalDate policyYearStart) {}
+
+    private static final class RunBudget {
+        private int remaining;
+        private final Map<AccrualYear, BigDecimal> simulatedEarned = new HashMap<>();
+        private final Map<LeaveType, BigDecimal> simulatedBalances = new EnumMap<>(LeaveType.class);
+
+        private RunBudget(int limit) {
+            remaining = limit;
+        }
+
+        private boolean consume() {
+            if (remaining <= 0) {
+                return false;
+            }
+            remaining--;
+            return true;
+        }
+
+        private int remaining() {
+            return remaining;
+        }
     }
 }

@@ -29,12 +29,11 @@ public class LeaveAccrualTenantClaim extends AuditedEntity {
     @Column(name = "lease_expires_at")
     private Instant leaseExpiresAt;
 
-    @Enumerated(EnumType.STRING)
-    @Column(name = "cursor_mode", length = 16)
-    private LeaveAccrualProcessingMode cursorMode;
+    @Column(name = "dry_run_cursor_employee_id")
+    private UUID dryRunCursorEmployeeId;
 
-    @Column(name = "cursor_employee_id")
-    private UUID cursorEmployeeId;
+    @Column(name = "execute_cursor_employee_id")
+    private UUID executeCursorEmployeeId;
 
     @Column(name = "last_run_started_at")
     private Instant lastRunStartedAt;
@@ -67,8 +66,8 @@ public class LeaveAccrualTenantClaim extends AuditedEntity {
     public UUID getCompanyId() { return companyId; }
     public UUID getLeaseRunId() { return leaseRunId; }
     public Instant getLeaseExpiresAt() { return leaseExpiresAt; }
-    public LeaveAccrualProcessingMode getCursorMode() { return cursorMode; }
-    public UUID getCursorEmployeeId() { return cursorEmployeeId; }
+    public UUID getDryRunCursorEmployeeId() { return dryRunCursorEmployeeId; }
+    public UUID getExecuteCursorEmployeeId() { return executeCursorEmployeeId; }
     public Instant getLastRunStartedAt() { return lastRunStartedAt; }
     public Instant getLastPassCompletedAt() { return lastPassCompletedAt; }
     public Instant getNextEligibleAt() { return nextEligibleAt; }

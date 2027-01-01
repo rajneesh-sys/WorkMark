@@ -43,6 +43,12 @@ CREATE INDEX idx_leave_deferred_release_order
 CREATE INDEX idx_leave_deferred_policy_period
     ON leave_deferred_entitlements(company_id, policy_version_id, policy_year_start);
 
+ALTER TABLE leave_balance_entries
+    ADD COLUMN deferred_entitlement_id UUID,
+    ADD CONSTRAINT fk_leave_balance_entry_deferred_tenant
+        FOREIGN KEY (deferred_entitlement_id, company_id)
+        REFERENCES leave_deferred_entitlements(id, company_id);
+
 CREATE TABLE leave_deferred_entitlement_events (
     id UUID PRIMARY KEY,
     company_id UUID NOT NULL REFERENCES companies(id),

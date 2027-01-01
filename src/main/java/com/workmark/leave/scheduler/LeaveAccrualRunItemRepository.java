@@ -4,9 +4,9 @@ import com.workmark.leave.entity.LeaveType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
@@ -22,14 +22,14 @@ public interface LeaveAccrualRunItemRepository extends JpaRepository<LeaveAccrua
 
     long countByRunIdAndOutcome(UUID runId, LeaveAccrualItemOutcome outcome);
 
+    boolean existsByLedgerOperationIdAndOutcome(UUID ledgerOperationId, LeaveAccrualItemOutcome outcome);
+
     List<LeaveAccrualRunItem> findAllByCompanyIdAndEmployeeIdAndLeaveTypeAndCreatedAtGreaterThanEqual(
             UUID companyId, UUID employeeId, LeaveType leaveType, Instant since);
 
-    @Modifying
     @Query(value = """
-            delete from leave_accrual_run_items where id in (
-                select id from leave_accrual_run_items where created_at < :cutoff order by created_at limit :batch
-            )
+            select purge_expired_leave_accrual_run_items(:cutoff, :batch)
             """, nativeQuery = true)
+    @Transactional
     int purgeOlderThan(@Param("cutoff") Instant cutoff, @Param("batch") int batch);
 }

@@ -12,7 +12,6 @@ import com.workmark.security.CurrentUser;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Timestamp;
@@ -27,12 +26,6 @@ public class CompanyService {
     private final CompanyStatusHistoryWriter statusHistory;
     private final UserAccountRepository users;
     private final JdbcTemplate jdbc;
-
-    @Autowired
-    public CompanyService(CompanyRepository companies, CompanyStatusHistoryWriter statusHistory,
-                          UserAccountRepository users) {
-        this(companies, statusHistory, users, null);
-    }
 
     public CompanyService(CompanyRepository companies, CompanyStatusHistoryWriter statusHistory,
                           UserAccountRepository users, JdbcTemplate jdbc) {
@@ -89,7 +82,7 @@ public class CompanyService {
         if (status != CompanyStatus.ACTIVE) users.invalidateCompanyTokens(companyId);
         statusHistory.record(companyId, actor.getId(), previous, status, reason.trim());
         company.setStatus(status);
-        if (jdbc != null && status == CompanyStatus.ARCHIVED) {
+        if (status == CompanyStatus.ARCHIVED) {
             disableAccrualFromArchivedEffectiveDate(companyId, actor.getId(), reason.trim());
         }
         return view(company);
@@ -102,24 +95,28 @@ public class CompanyService {
 
     private void disableAccrualFromArchivedEffectiveDate(UUID companyId, UUID actorId, String reason) {
         Instant now = Instant.now();
+        String controlReason = boundedControlReason(
+                "Company archived; automatic accrual is permanently disabled: " + reason);
         jdbc.update("""
                 insert into leave_accrual_tenant_controls
-                    (company_id, processing_mode, reason, authorized_by, effective_at,
+                    (company_id, processing_mode, reason, authorized_by, platform_authorized_by, effective_at,
                      row_version, created_at, updated_at)
-                values (?, 'DISABLED', ?, ?, ?, 0, ?, ?)
+                values (?, 'DISABLED', ?, null, ?, ?, 0, ?, ?)
                 on conflict (company_id) do update set
                     processing_mode = 'DISABLED',
                     reason = excluded.reason,
                     authorized_by = excluded.authorized_by,
+                    platform_authorized_by = excluded.platform_authorized_by,
                     effective_at = excluded.effective_at,
                     row_version = leave_accrual_tenant_controls.row_version + 1,
                     updated_at = excluded.updated_at
-                """, companyId, "Company archived; automatic accrual is permanently disabled: " + reason,
+                """, companyId, controlReason,
                 actorId, Timestamp.from(now), Timestamp.from(now), Timestamp.from(now));
         jdbc.update("""
                 insert into leave_accrual_tenant_control_events
-                    (id, company_id, previous_mode, new_mode, actor_id, reason, effective_at, created_at, updated_at)
-                values (?, ?, null, 'DISABLED', ?, ?, ?, ?, ?)
+                    (id, company_id, previous_mode, new_mode, actor_id, platform_actor_id,
+                     reason, effective_at, created_at, updated_at)
+                values (?, ?, null, 'DISABLED', null, ?, ?, ?, ?, ?)
                 """, UUID.randomUUID(), companyId, actorId,
                 "Company archived; future accrual and restoring an archive do not resume allocation",
                 Timestamp.from(now), Timestamp.from(now), Timestamp.from(now));
@@ -129,6 +126,10 @@ public class CompanyService {
                     row_version = row_version + 1, updated_at = ?
                 where company_id = ?
                 """, Timestamp.from(now), companyId);
+    }
+
+    private String boundedControlReason(String reason) {
+        return reason.length() <= 1000 ? reason : reason.substring(0, 1000);
     }
 
     private CompanyView view(Company c) {

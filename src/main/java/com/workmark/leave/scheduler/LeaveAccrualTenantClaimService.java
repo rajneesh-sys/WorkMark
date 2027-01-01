@@ -83,14 +83,14 @@ public class LeaveAccrualTenantClaimService {
         return updated != null && updated == 1;
     }
 
-    public Cursor cursor(UUID companyId) {
+    public UUID cursor(UUID companyId, LeaveAccrualProcessingMode mode) {
         return jdbc.query("""
-                select cursor_mode, cursor_employee_id from leave_accrual_tenant_claims where company_id = ?
+                select dry_run_cursor_employee_id, execute_cursor_employee_id
+                from leave_accrual_tenant_claims where company_id = ?
                 """, rs -> rs.next()
-                        ? new Cursor(rs.getString("cursor_mode") == null ? null
-                                : LeaveAccrualProcessingMode.valueOf(rs.getString("cursor_mode")),
-                                rs.getObject("cursor_employee_id", UUID.class))
-                        : new Cursor(null, null), companyId);
+                        ? rs.getObject(mode == LeaveAccrualProcessingMode.DRY_RUN
+                                ? "dry_run_cursor_employee_id" : "execute_cursor_employee_id", UUID.class)
+                        : null, companyId);
     }
 
     /** Releases the lease and persists the scan cursor; a completed pass clears the cursor. */
@@ -99,13 +99,14 @@ public class LeaveAccrualTenantClaimService {
         transactions.executeWithoutResult(status -> jdbc.update("""
                 update leave_accrual_tenant_claims
                 set lease_run_id = null, lease_expires_at = null,
-                    cursor_mode = ?, cursor_employee_id = ?,
+                    dry_run_cursor_employee_id = case when ? = 'DRY_RUN' then ? else dry_run_cursor_employee_id end,
+                    execute_cursor_employee_id = case when ? = 'EXECUTE' then ? else execute_cursor_employee_id end,
                     last_pass_completed_at = case when ? then ? else last_pass_completed_at end,
                     consecutive_failures = 0, next_eligible_at = null,
                     last_failure_class = null, last_failure_detail = null,
                     row_version = row_version + 1, updated_at = ?
                 where company_id = ? and lease_run_id = ?
-                """, cursorEmployeeId == null ? null : mode.name(), cursorEmployeeId, passCompleted,
+                """, mode.name(), cursorEmployeeId, mode.name(), cursorEmployeeId, passCompleted,
                 Timestamp.from(now), Timestamp.from(now), companyId, runId));
     }
 
@@ -145,7 +146,10 @@ public class LeaveAccrualTenantClaimService {
 
     public long countBacklog() {
         Long count = jdbc.queryForObject(
-                "select count(*) from leave_accrual_tenant_claims where cursor_employee_id is not null", Long.class);
+                """
+                select count(*) from leave_accrual_tenant_claims
+                where dry_run_cursor_employee_id is not null or execute_cursor_employee_id is not null
+                """, Long.class);
         return count == null ? 0 : count;
     }
 
@@ -163,8 +167,6 @@ public class LeaveAccrualTenantClaimService {
         long jitter = delay / 10 == 0 ? 0 : random.nextLong(delay / 10);
         return Duration.ofMillis(Math.min(max, delay + jitter));
     }
-
-    public record Cursor(LeaveAccrualProcessingMode mode, UUID employeeId) {}
 
     public record FailureState(int attempts, boolean halted, Instant nextEligibleAt) {}
 }
